@@ -726,8 +726,13 @@ fn move_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Action
             ui.checkbox(&mut s.grab.turn_with_hand, "Turn with your wrist");
             slider_row(ui, "Speed", egui::Slider::new(&mut s.grab.speed, 0.25..=MAX_GRAB_SPEED).logarithmic(true).fixed_decimals(2).suffix("×"));
             // Quick picks (owner: wanted presets and faster options).
-            ui.horizontal(|ui| {
+            // Wraps rather than widening the card (six chips overflowed the
+            // half-width card under the Offset card).
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().button_padding.x = 9.0;
                 ui.label(body_muted("Presets"));
+                ui.add_space(6.0);
                 choice(ui, &mut s.grab.speed, &[(0.5, "0.5×"), (1.0, "1×"), (2.0, "2×"), (5.0, "5×"), (10.0, "10×"), (20.0, "20×")]);
             });
             ui.horizontal(|ui| {
