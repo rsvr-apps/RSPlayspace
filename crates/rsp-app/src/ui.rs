@@ -219,6 +219,9 @@ fn page_title(ui: &mut egui::Ui, title: &str) {
     ui.add_space(GUTTER + 6.0);
 }
 
+/// Top of the grab speed slider; the engine allows the same.
+const MAX_GRAB_SPEED: f32 = rsp_core::engine::MAX_GRAB_SPEED;
+
 /// One of several choices: the selected one filled with the accent.
 fn choice<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options: &[(T, &str)]) {
     for (v, label) in options {
@@ -721,7 +724,12 @@ fn move_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Action
                 ui.checkbox(&mut s.grab.right, "Right hand");
             });
             ui.checkbox(&mut s.grab.turn_with_hand, "Turn with your wrist");
-            slider_row(ui, "Speed", egui::Slider::new(&mut s.grab.speed, 0.25..=4.0).logarithmic(true).fixed_decimals(2).suffix("×"));
+            slider_row(ui, "Speed", egui::Slider::new(&mut s.grab.speed, 0.25..=MAX_GRAB_SPEED).logarithmic(true).fixed_decimals(2).suffix("×"));
+            // Quick picks (owner: wanted presets and faster options).
+            ui.horizontal(|ui| {
+                ui.label(body_muted("Presets"));
+                choice(ui, &mut s.grab.speed, &[(0.5, "0.5×"), (1.0, "1×"), (2.0, "2×"), (5.0, "5×"), (10.0, "10×"), (20.0, "20×")]);
+            });
             ui.horizontal(|ui| {
                 ui.label(body_muted("Lock"));
                 ui.checkbox(&mut s.grab.lock_x, "Sideways");

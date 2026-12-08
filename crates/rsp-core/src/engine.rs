@@ -43,6 +43,9 @@ pub trait Runtime {
     fn set_working_play_area(&self, x: f32, z: f32);
 }
 
+/// Fastest grab speed (× hand movement) the settings can ask for.
+pub const MAX_GRAB_SPEED: f32 = 20.0;
+
 /// Height of the custom play area's wall quads.
 const CUSTOM_WALL_M: f32 = 2.4;
 /// How often the custom area is checked for being reverted by someone else.
@@ -982,7 +985,7 @@ impl Engine {
             horizontal: true,
             vertical: !s.grab.lock_y,
             turn: s.grab.turn_with_hand,
-            speed: s.grab.speed.clamp(0.1, 10.0),
+            speed: s.grab.speed.clamp(0.1, MAX_GRAB_SPEED),
         };
         let pivot = self.pivot(s, f);
         let mut next = Grab::new(&b.standing, self.offset, prev).follow(&now, axes, pivot);
@@ -1351,6 +1354,25 @@ mod tests {
         e.tick(&rt, &mut s, &grab_frame(0.1, h1, false));
         assert!(!e.offset.is_zero());
         assert!((e.offset.pos[2] - 0.5).abs() < 1e-3, "{:?}", e.offset);
+    }
+
+    #[test]
+    fn the_fastest_preset_is_not_clamped() {
+        let rt = Fake::new(base());
+        let mut s = settings();
+        s.grab.speed = MAX_GRAB_SPEED;
+        let mut e = Engine::new(&rt, Offset::ZERO, None);
+        e.tick(&rt, &mut s, &grab_frame(0.0, at(0.2, 1.0, -0.4), true));
+        // 5 cm of hand, 1 cm a frame: 20× = 1 m of world.
+        for k in 1..=5 {
+            e.tick(
+                &rt,
+                &mut s,
+                &grab_frame(k as f64 * 0.011, at(0.2, 1.0, -0.4 + 0.01 * k as f32), true),
+            );
+        }
+        e.tick(&rt, &mut s, &grab_frame(0.1, at(0.2, 1.0, -0.35), false));
+        assert!((e.offset.pos[2] - 1.0).abs() < 1e-3, "{:?}", e.offset);
     }
 
     #[test]
