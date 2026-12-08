@@ -9,4 +9,4 @@ authors.workspace = true
 [dependencies]
 thiserror.workspace = true
 tracing.workspace = true
-libloading = "0.8"
+rsvr-openvr.workspace = true

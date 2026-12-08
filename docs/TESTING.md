@@ -25,7 +25,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 | **OVRAS import** | `crates/rsp-core/src/migrate.rs` | A sample of OVRAS's Qt ini: every mapped setting, unit conversions, numbered offset profiles, no duplicates on re-import, bad values ignored. |
 | **OVRAS import, live** | `migrate::imports_the_real_ovras_ini` (ignored) | Imports this PC's real OVRAS settings into defaults and prints the result. Reads only. |
 | **Bindings** | `crates/rsp-app/src/vr.rs` | Action manifest and every default binding parse; held actions never use "double" (SteamVR only pulses it). |
-| **OpenVR bindings** | `crates/rsp-openvr` | Every bound vtable slot is pinned by a compile-time assert against Valve's headers (v1.12.5 for IVROverlay_024). |
+| **OpenVR bindings** | `crates/rsp-openvr` | Built on [rsvr-openvr](https://github.com/rsvr-apps/rsvr-openvr), whose function tables are generated from Valve's headers (IVROverlay_024 etc. from SDK 1.14.15) with compile-time size checks. |
 | **Images** | `rsplayspace --screenshot DIR`, `python tools/make-overview.py` | Headless 1920×1080 renders of every dashboard tab (the store pictures in `docs/store`) and the overview, plus About with an update downloading (`dashboard-about-update.png`), installed and waiting for the next start (`dashboard-about-installed.png`) and the first start after an update (`dashboard-about-updated.png`). Set `RSP_NOTES` to a release's notes when building to see What's new filled in. Look at them to check layout. |
 
 ## Rules for new work

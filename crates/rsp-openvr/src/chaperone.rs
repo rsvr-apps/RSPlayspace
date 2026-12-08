@@ -12,13 +12,11 @@ use crate::{OpenVr, OpenVrError};
 pub use sys::HmdQuad_t as Quad;
 
 pub struct Chaperone<'a> {
-    table: *const sys::IVRChaperoneFnTable,
-    _parent: std::marker::PhantomData<&'a OpenVr>,
+    c: rsvr_openvr::Chaperone<'a>,
 }
 
 pub struct ChaperoneSetup<'a> {
-    table: *const sys::IVRChaperoneSetupFnTable,
-    _parent: std::marker::PhantomData<&'a OpenVr>,
+    s: rsvr_openvr::ChaperoneSetup<'a>,
 }
 
 /// Which config [`ChaperoneSetup::commit`] writes.
@@ -33,8 +31,8 @@ pub enum ConfigFile {
 impl ConfigFile {
     fn raw(self) -> sys::EChaperoneConfigFile {
         match self {
-            ConfigFile::Live => sys::EChaperoneConfigFile_Live,
-            ConfigFile::Temp => sys::EChaperoneConfigFile_Temp,
+            ConfigFile::Live => sys::EChaperoneConfigFile::EChaperoneConfigFile_Live,
+            ConfigFile::Temp => sys::EChaperoneConfigFile::EChaperoneConfigFile_Temp,
         }
     }
 }
@@ -47,196 +45,146 @@ pub enum Universe {
 }
 
 impl OpenVr {
+    /// Acquire IVRChaperone_004.
     pub fn chaperone(&self) -> Result<Chaperone<'_>, OpenVrError> {
-        let ptr = self.interface(sys::IVRChaperone_FnTable_Version)?;
         Ok(Chaperone {
-            table: ptr as *const _,
-            _parent: std::marker::PhantomData,
+            c: self.get("IVRChaperone_004")?,
         })
     }
 
+    /// Acquire IVRChaperoneSetup_006.
     pub fn chaperone_setup(&self) -> Result<ChaperoneSetup<'_>, OpenVrError> {
-        let ptr = self.interface(sys::IVRChaperoneSetup_FnTable_Version)?;
         Ok(ChaperoneSetup {
-            table: ptr as *const _,
-            _parent: std::marker::PhantomData,
+            s: self.get("IVRChaperoneSetup_006")?,
         })
     }
 }
 
 impl Chaperone<'_> {
-    fn t(&self) -> &sys::IVRChaperoneFnTable {
-        // SAFETY: the runtime's table, valid while OpenVr lives.
-        unsafe { &*self.table }
-    }
-
     /// Room setup has been done and the chaperone is usable.
     pub fn calibrated(&self) -> bool {
-        // SAFETY: slot 0, no arguments.
-        unsafe { (self.t().GetCalibrationState)() == sys::ChaperoneCalibrationState_OK }
+        matches!(
+            self.c.get_calibration_state(),
+            Ok(sys::ChaperoneCalibrationState::ChaperoneCalibrationState_OK)
+        )
     }
 
     /// Play area width × depth in metres.
     pub fn play_area_size(&self) -> Option<(f32, f32)> {
-        let (mut x, mut z) = (0.0, 0.0);
-        // SAFETY: slot 1; valid out-pointers.
-        unsafe { (self.t().GetPlayAreaSize)(&mut x, &mut z) }.then_some((x, z))
+        self.c.get_play_area_size().ok().flatten()
     }
 
     /// Re-read the live config (after another app changed it).
     pub fn reload(&self) {
-        // SAFETY: slot 3, no arguments.
-        unsafe { (self.t().ReloadInfo)() }
+        let _ = self.c.reload_info();
     }
 
     /// SteamVR's own recenter: the current head position and heading
     /// become the centre of `u`.
     pub fn recenter(&self, u: Universe) {
         let o = match u {
-            Universe::Seated => sys::ETrackingUniverseOrigin_Seated,
-            Universe::Standing => sys::ETrackingUniverseOrigin_Standing,
+            Universe::Seated => sys::ETrackingUniverseOrigin::TrackingUniverseSeated,
+            Universe::Standing => sys::ETrackingUniverseOrigin::TrackingUniverseStanding,
         };
-        // SAFETY: slot 8.
-        unsafe { (self.t().ResetZeroPose)(o) }
+        let _ = self.c.reset_zero_pose(o);
     }
 
     pub fn bounds_visible(&self) -> bool {
-        // SAFETY: slot 6, no arguments.
-        unsafe { (self.t().AreBoundsVisible)() }
+        self.c.are_bounds_visible().unwrap_or(false)
     }
 
     /// Keep the chaperone bounds drawn (or let SteamVR decide again).
     pub fn force_bounds_visible(&self, on: bool) {
-        // SAFETY: slot 7.
-        unsafe { (self.t().ForceBoundsVisible)(on) }
+        let _ = self.c.force_bounds_visible(on);
     }
 }
 
 impl ChaperoneSetup<'_> {
-    fn t(&self) -> &sys::IVRChaperoneSetupFnTable {
-        // SAFETY: the runtime's table, valid while OpenVr lives.
-        unsafe { &*self.table }
-    }
-
     /// Write the working copy to `file`. False if SteamVR refused.
     pub fn commit(&self, file: ConfigFile) -> bool {
-        // SAFETY: slot 0.
-        unsafe { (self.t().CommitWorkingCopy)(file.raw()) }
+        self.s.commit_working_copy(file.raw()).unwrap_or(false)
     }
 
     /// Throw the working copy away (back to live).
     pub fn revert(&self) {
-        // SAFETY: slot 1, no arguments.
-        unsafe { (self.t().RevertWorkingCopy)() }
+        let _ = self.s.revert_working_copy();
     }
 
     /// Reload the working copy from `file` (picks up changes made by
     /// SteamVR or other apps since).
     pub fn reload_from_disk(&self, file: ConfigFile) {
-        // SAFETY: slot 13.
-        unsafe { (self.t().ReloadFromDisk)(file.raw()) }
+        let _ = self.s.reload_from_disk(file.raw());
     }
 
     /// Working zero pose: universe origin → raw tracking.
     pub fn working_zero_pose(&self, u: Universe) -> Option<HmdMatrix34_t> {
-        let mut m = HmdMatrix34_t { m: [[0.0; 4]; 3] };
-        // SAFETY: slots 6 / 7; valid out-pointer.
-        let ok = unsafe {
-            match u {
-                Universe::Seated => (self.t().GetWorkingSeatedZeroPoseToRawTrackingPose)(&mut m),
-                Universe::Standing => {
-                    (self.t().GetWorkingStandingZeroPoseToRawTrackingPose)(&mut m)
-                }
-            }
-        };
-        ok.then_some(m)
+        match u {
+            Universe::Seated => self.s.get_working_seated_zero_pose_to_raw_tracking_pose(),
+            Universe::Standing => self.s.get_working_standing_zero_pose_to_raw_tracking_pose(),
+        }
+        .ok()
+        .flatten()
     }
 
     /// Live seated zero pose (seated origin → raw tracking), straight
     /// from the room setup: previews in the working copy don't show here.
     pub fn live_seated_zero_pose(&self) -> Option<HmdMatrix34_t> {
-        let mut m = HmdMatrix34_t { m: [[0.0; 4]; 3] };
-        // SAFETY: slot 14; valid out-pointer.
-        let ok = unsafe { (self.t().GetLiveSeatedZeroPoseToRawTrackingPose)(&mut m) };
-        ok.then_some(m)
+        self.s
+            .get_live_seated_zero_pose_to_raw_tracking_pose()
+            .ok()
+            .flatten()
     }
 
     pub fn set_working_zero_pose(&self, u: Universe, m: &HmdMatrix34_t) {
-        // SAFETY: slots 11 / 12; `m` outlives the call.
-        unsafe {
-            match u {
-                Universe::Seated => (self.t().SetWorkingSeatedZeroPoseToRawTrackingPose)(m),
-                Universe::Standing => (self.t().SetWorkingStandingZeroPoseToRawTrackingPose)(m),
-            }
-        }
+        let _ = match u {
+            Universe::Seated => self.s.set_working_seated_zero_pose_to_raw_tracking_pose(m),
+            Universe::Standing => self
+                .s
+                .set_working_standing_zero_pose_to_raw_tracking_pose(m),
+        };
     }
 
     /// Collision bounds (wall quads) of the working copy, in standing space.
     pub fn working_bounds(&self) -> Vec<HmdQuad_t> {
-        self.bounds(false)
+        self.s
+            .get_working_collision_bounds_info()
+            .ok()
+            .flatten()
+            .unwrap_or_default()
     }
 
     /// Collision bounds of the live config, in standing space.
     pub fn live_bounds(&self) -> Vec<HmdQuad_t> {
-        self.bounds(true)
-    }
-
-    fn bounds(&self, live: bool) -> Vec<HmdQuad_t> {
-        let f = if live {
-            self.t().GetLiveCollisionBoundsInfo
-        } else {
-            self.t().GetWorkingCollisionBoundsInfo
-        };
-        let mut n = 0u32;
-        // SAFETY: slots 4 / 5. First call with a null buffer asks for
-        // the count; the second fills exactly that many quads.
-        unsafe {
-            f(std::ptr::null_mut(), &mut n);
-            if n == 0 {
-                return Vec::new();
-            }
-            let mut v = vec![HmdQuad_t::default(); n as usize];
-            if !f(v.as_mut_ptr(), &mut n) {
-                return Vec::new();
-            }
-            v.truncate(n as usize);
-            v
-        }
-    }
-
-    /// Working play area width × depth in metres.
-    pub fn working_play_area_size(&self) -> Option<(f32, f32)> {
-        let (mut x, mut z) = (0.0, 0.0);
-        // SAFETY: slot 2; valid out-pointers.
-        unsafe { (self.t().GetWorkingPlayAreaSize)(&mut x, &mut z) }.then_some((x, z))
-    }
-
-    pub fn set_working_play_area_size(&self, x: f32, z: f32) {
-        // SAFETY: slot 8, plain floats.
-        unsafe { (self.t().SetWorkingPlayAreaSize)(x, z) }
+        self.s
+            .get_live_collision_bounds_info()
+            .ok()
+            .flatten()
+            .unwrap_or_default()
     }
 
     pub fn set_working_bounds(&self, quads: &[HmdQuad_t]) {
-        let mut v = quads.to_vec();
-        // SAFETY: slot 9; SteamVR copies the buffer during the call.
-        unsafe { (self.t().SetWorkingCollisionBoundsInfo)(v.as_mut_ptr(), v.len() as u32) }
+        let _ = self.s.set_working_collision_bounds_info(quads);
     }
 
     /// Working play area rectangle (4 corners, standing space).
     pub fn working_play_area(&self) -> Option<HmdQuad_t> {
-        let mut q = HmdQuad_t::default();
-        // SAFETY: slot 3; valid out-pointer.
-        unsafe { (self.t().GetWorkingPlayAreaRect)(&mut q) }.then_some(q)
+        self.s.get_working_play_area_rect().ok().flatten()
+    }
+
+    /// Working play area width × depth in metres.
+    pub fn working_play_area_size(&self) -> Option<(f32, f32)> {
+        self.s.get_working_play_area_size().ok().flatten()
+    }
+
+    pub fn set_working_play_area_size(&self, x: f32, z: f32) {
+        let _ = self.s.set_working_play_area_size(x, z);
     }
 
     pub fn show_preview(&self, on: bool) {
-        // SAFETY: slots 17 / 18, no arguments.
-        unsafe {
-            if on {
-                (self.t().ShowWorkingSetPreview)()
-            } else {
-                (self.t().HideWorkingSetPreview)()
-            }
-        }
+        let _ = if on {
+            self.s.show_working_set_preview()
+        } else {
+            self.s.hide_working_set_preview()
+        };
     }
 }

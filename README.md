@@ -277,7 +277,7 @@ starts it by itself from then on.
 ```
 crates/
 ├── rsp-core/     playspace math, the engine (tested against a fake SteamVR), settings
-├── rsp-openvr/   hand-rolled OpenVR bindings (shared with RSOverlay)
+├── rsp-openvr/   app-shaped OpenVR layer over the shared rsvr-openvr crate
 └── rsp-app/      the SteamVR loop, the dashboard tab (egui + wgpu), bindings, the updater
 ```
 

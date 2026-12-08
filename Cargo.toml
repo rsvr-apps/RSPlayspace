@@ -36,6 +36,7 @@ windows = { version = "0.52", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+rsvr-openvr = { git = "https://github.com/rsvr-apps/rsvr-openvr", rev = "23f087578741c4ddec0b293901b493fbd9a38f09" }
 rsp-openvr = { path = "crates/rsp-openvr" }
 rsp-core = { path = "crates/rsp-core" }
 
