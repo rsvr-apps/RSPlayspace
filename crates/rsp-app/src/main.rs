@@ -236,10 +236,13 @@ fn screenshots(dir: &Path) -> Result<()> {
         });
     }
     s.floor.last_fix = Some(0.023);
+    s.warning.enabled = true;
     let status = Status {
         ready: true,
         turns: 1.6,
         note: "Floor moved -2.3 cm".into(),
+        wall_distance: Some(0.65),
+        walls_found: true,
         ..Default::default()
     };
     let offset = Offset {

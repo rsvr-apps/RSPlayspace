@@ -76,6 +76,11 @@
       "name": "/actions/main/in/AutoTurnToggle",
       "type": "boolean",
       "requirement": "optional"
+    },
+    {
+      "name": "/actions/main/out/Haptic",
+      "type": "vibration",
+      "requirement": "optional"
     }
   ],
   "action_sets": [
@@ -98,7 +103,8 @@
       "/actions/main/in/MoveUp": "Move up (hold)",
       "/actions/main/in/MoveDown": "Move down (hold)",
       "/actions/main/in/ResetOffset": "Reset offset",
-      "/actions/main/in/AutoTurnToggle": "Auto-turn on / off"
+      "/actions/main/in/AutoTurnToggle": "Auto-turn on / off",
+      "/actions/main/out/Haptic": "Boundary warning buzz"
     }
   ]
 }

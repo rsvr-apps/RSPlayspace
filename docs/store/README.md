@@ -12,7 +12,7 @@ point instead of 1.5.
 | `dashboard-move.png` | Move: grab the world, the offset, what a recenter does |
 | `dashboard-turn.png` | Turn: snap / smooth turn, turn by hand, cable counter |
 | `dashboard-floor.png` | Floor: fix floor with undo |
-| `dashboard-autoturn.png` | Auto-turn: walls and untwisting the cable |
+| `dashboard-autoturn.png` | Auto-turn: walls, untwisting the cable, boundary warning |
 | `dashboard-profiles.png` | Profiles: saved offsets, coming from OpenVR Advanced Settings |
 
 Regenerate (after UI changes):

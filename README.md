@@ -48,6 +48,7 @@ Alternative to **OVR Advanced Settings** · Free · Windows · SteamVR · MIT OR
 
 **Boundary**
 
+- A warning near the walls: shows the boundary and buzzes the controller
 - Turn SteamVR's boundary off, or dim or hide it
 - On the Steam Frame: stop the cameras turning on by themselves, or push the boundary lines out
 
@@ -104,6 +105,13 @@ OVR Advanced Settings is a big settings suite, and I only used it to move my pla
   boundary or the cameras nothing warns you before a wall, so use it in a
   space you know is clear. If the cameras still come on after turning it
   on, restart SteamVR once
+- **Boundary warning** (Auto-turn tab, off by default): when your head or
+  a hand comes within a set distance of a wall of your room setup (0.4 m
+  to start), RSPlayspace shows SteamVR's boundary and buzzes that
+  controller (both, for your head). It measures in your real room, so it
+  stays right while the playspace is moved. *Always show the boundary*
+  keeps it up while RSPlayspace runs. Read only: nothing is written to the
+  room setup
 - **Bigger play area** (Floor tab › Boundary; Steam Frame, where moves are
   previews): *Use a bigger play area (preview only)* with a width and depth
   (2 to 50 m, default 10 × 10). The Frame draws its own boundary lines and

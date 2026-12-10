@@ -36,6 +36,8 @@ pub static SCHEMA: Schema = Schema {
         "floor",
         // SteamVR boundary options: they write this machine's SteamVR settings.
         "boundary",
+        // Each headset has its own room to warn about.
+        "warning",
         // Update channel, skipped version, last version run.
         "updates",
         "debug",

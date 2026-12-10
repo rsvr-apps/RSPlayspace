@@ -252,6 +252,8 @@ struct Actions {
     smooth_r: rsp_openvr::Action,
     reset: rsp_openvr::Action,
     autoturn: rsp_openvr::Action,
+    /// Boundary warning buzz (vibration).
+    haptic: rsp_openvr::Action,
 }
 
 /// Headsets that recenter on their own while you play (inside-out
@@ -420,6 +422,7 @@ pub fn run(
         smooth_r: a("SmoothTurnRight")?,
         reset: a("ResetOffset")?,
         autoturn: a("AutoTurnToggle")?,
+        haptic: input.action("/actions/main/out/Haptic")?,
     };
 
     let gpu = Gpu::for_steamvr(&vr)?;
@@ -621,6 +624,11 @@ pub fn run(
         };
         let before = (engine.offset, engine.status.clone());
         engine.tick(&steam, &mut s, &frame);
+        for (i, h) in [Hand::Left, Hand::Right].into_iter().enumerate() {
+            if engine.status.buzz[i] {
+                input.haptic(act.haptic, h, 0.05, 0.7);
+            }
+        }
         if (engine.offset, engine.status.clone()) != before {
             dirty_ui = true;
         }
@@ -957,7 +965,7 @@ mod tests {
     fn bindings_parse_and_cover_every_action() {
         let m: serde_json::Value = serde_json::from_str(super::MANIFEST[0].1).unwrap();
         let n = m["actions"].as_array().unwrap().len();
-        assert_eq!(n, 11);
+        assert_eq!(n, 12);
         for (name, body) in &super::MANIFEST[1..] {
             let b: serde_json::Value = serde_json::from_str(body).unwrap();
             let src = b["bindings"]["/actions/main"]["sources"]

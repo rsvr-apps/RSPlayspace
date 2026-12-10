@@ -178,6 +178,13 @@ pub struct Status {
     pub turns: f32,
     /// Last thing worth telling the user.
     pub note: String,
+    /// Boundary warning on: the nearest wall from your head or hands,
+    /// metres, in 5 cm steps (`None`: not tracked or no walls).
+    pub wall_distance: Option<f32>,
+    /// The room setup has walls (boundary warning on).
+    pub walls_found: bool,
+    /// Buzz now (boundary warning): left, right.
+    pub buzz: [bool; 2],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -272,6 +279,7 @@ pub struct Engine {
     streaming: bool,
     floor: Option<FloorFix>,
     bounds_forced: bool,
+    warning: crate::warning::Warning,
     /// The custom play area we want in the working copy (preview-only
     /// headsets with the option on), and what is in there now.
     custom_want: Option<(f32, f32)>,
@@ -324,6 +332,7 @@ impl Engine {
             streaming: false,
             floor: None,
             bounds_forced: false,
+            warning: Default::default(),
             custom_want: None,
             custom_put: None,
             custom_checked: 0.0,
@@ -538,6 +547,7 @@ impl Engine {
             .unwrap_or(0.0);
         self.last_now = Some(f.now);
         self.withheld = false;
+        self.status.buzz = [false; 2];
         if f.hmd.is_some() {
             self.head = f.hmd;
         }
@@ -718,9 +728,31 @@ impl Engine {
             }
         }
 
-        // ── Bounds while moving.
+        // ── Boundary warning, measured in the real room (no offset).
+        let w = &s.warning;
+        let step = if w.enabled {
+            let d = |p: Option<Affine3A>| {
+                let m = self.room_from_raw(&p?)?;
+                crate::warning::wall_distance(&self.walls, Vec2::new(m.translation.x, m.translation.z))
+            };
+            let (head, hands) = (d(f.hmd), [d(f.hands[0]), d(f.hands[1])]);
+            self.status.wall_distance = [head, hands[0], hands[1]]
+                .into_iter()
+                .flatten()
+                .reduce(f32::min)
+                .map(|m| (m * 20.0).round() / 20.0);
+            self.warning.update(f.now, w.distance(), head, hands)
+        } else {
+            self.warning.reset();
+            self.status.wall_distance = None;
+            crate::warning::Step::default()
+        };
+        self.status.walls_found = w.enabled && !self.walls.is_empty();
+        self.status.buzz = if w.buzz { step.buzz } else { [false; 2] };
+
+        // ── Bounds while moving, near a wall, or always.
         let moving = self.grab.is_some();
-        let want = s.grab.show_bounds && moving;
+        let want = (s.grab.show_bounds && moving) || w.always_show || (step.near && w.show);
         if want != self.bounds_forced {
             rt.force_bounds(want);
             self.bounds_forced = want;
@@ -1203,6 +1235,10 @@ mod tests {
         bound_sets: RefCell<u32>,
         live_reads: RefCell<u32>,
         reverts: RefCell<u32>,
+        /// The room setup's walls (live collision bounds).
+        live_walls: RefCell<Vec<[[f32; 3]; 4]>>,
+        /// SteamVR's boundary forced visible.
+        forced: RefCell<bool>,
     }
 
     impl Fake {
@@ -1262,9 +1298,11 @@ mod tests {
             true
         }
         fn live_bounds(&self) -> Vec<[[f32; 3]; 4]> {
-            Vec::new()
+            self.live_walls.borrow().clone()
         }
-        fn force_bounds(&self, _: bool) {}
+        fn force_bounds(&self, on: bool) {
+            *self.forced.borrow_mut() = on;
+        }
         fn working_bounds(&self) -> Vec<[[f32; 3]; 4]> {
             if *self.no_room.borrow() {
                 return Vec::new();
@@ -1313,6 +1351,56 @@ mod tests {
         let mut s = Settings::default();
         s.grab.turn_with_hand = false;
         s
+    }
+
+    /// A 4 x 3 m room setup around its centre, as collision quads.
+    fn room_walls() -> Vec<[[f32; 3]; 4]> {
+        let c = [[-2.0, -1.5], [2.0, -1.5], [2.0, 1.5], [-2.0, 1.5]];
+        (0..4)
+            .map(|i| {
+                let (a, b): ([f32; 2], [f32; 2]) = (c[i], c[(i + 1) % 4]);
+                [[a[0], 0.0, a[1]], [b[0], 0.0, b[1]], [b[0], 2.5, b[1]], [a[0], 2.5, a[1]]]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn boundary_warning_measures_the_real_room_even_with_an_offset() {
+        let rt = Fake::new(base());
+        *rt.live_walls.borrow_mut() = room_walls();
+        let mut s = settings();
+        s.warning.enabled = true;
+        let mut e = Engine::new(&rt, Offset::ZERO, None);
+        // A big offset: in the game the room has moved 3 m.
+        e.load_offset(Offset { pos: [3.0, 0.0, 0.0], yaw: 1.0, tilt: [0.0; 2] });
+        // Standing in the middle: far from every wall.
+        e.tick(&rt, &mut s, &frame(0.0));
+        assert_eq!(e.status.wall_distance, Some(1.5));
+        assert!(!*rt.forced.borrow());
+        // Right hand reaches 0.2 m from the real +x wall: boundary shown,
+        // that hand buzzes.
+        let mut f = frame(1.0);
+        f.hands[1] = Some(at(1.8, 1.0, 0.0));
+        e.tick(&rt, &mut s, &f);
+        assert_eq!(e.status.wall_distance, Some(0.2));
+        assert!(*rt.forced.borrow());
+        assert_eq!(e.status.buzz, [false, true]);
+        // Paced: no buzz the next frame.
+        let mut f = frame(1.1);
+        f.hands[1] = Some(at(1.8, 1.0, 0.0));
+        e.tick(&rt, &mut s, &f);
+        assert_eq!(e.status.buzz, [false, false]);
+        // Back to the middle: hidden again.
+        e.tick(&rt, &mut s, &frame(2.0));
+        assert!(!*rt.forced.borrow());
+        // Off: nothing measured.
+        s.warning.enabled = false;
+        e.tick(&rt, &mut s, &frame(3.0));
+        assert_eq!(e.status.wall_distance, None);
+        // Always show.
+        s.warning.always_show = true;
+        e.tick(&rt, &mut s, &frame(4.0));
+        assert!(*rt.forced.borrow());
     }
 
     #[test]

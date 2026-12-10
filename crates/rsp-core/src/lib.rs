@@ -10,3 +10,4 @@ pub mod settings;
 pub mod space;
 pub mod sync;
 pub mod sync_schema;
+pub mod warning;

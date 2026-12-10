@@ -16,6 +16,8 @@ pub struct Settings {
     pub autoturn: AutoTurnCfg,
     pub floor: FloorCfg,
     pub boundary: crate::boundary::BoundaryCfg,
+    /// Boundary warning near the walls (read only).
+    pub warning: crate::warning::WarningCfg,
     pub updates: UpdatesCfg,
     pub debug: DebugCfg,
     pub sync: SyncCfg,

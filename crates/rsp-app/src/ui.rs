@@ -904,6 +904,49 @@ fn floor_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Actio
     boundary_card(ui, s, v);
 }
 
+/// Boundary warning: show the boundary and buzz near a wall. Read only.
+fn warning_card(ui: &mut egui::Ui, s: &mut Settings, v: &View) {
+    use rsp_core::warning::WarningCfg;
+    let off = s.boundary.turned_off;
+    let w = &mut s.warning;
+    card(ui, icons::HEADSET, "Boundary warning", |ui| {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut w.enabled, "Warn me near the boundary").on_hover_text(
+                "When your head or a hand gets close to a wall of your room setup, RSPlayspace shows SteamVR's boundary and buzzes that controller (both, for your head). Measured in your real room, so it stays right while the playspace is moved. It only reads the room setup.",
+            );
+            if w.enabled && !off {
+                let line = match v.status.wall_distance {
+                    _ if !v.status.walls_found => "no boundary found".to_owned(),
+                    Some(d) => format!("nearest wall {d:.2} m"),
+                    None => "not tracked".to_owned(),
+                };
+                ui.label(body_muted(&format!("· {line}")));
+            }
+        });
+        if w.enabled {
+            w.distance = w.distance();
+            slider_row(
+                ui,
+                "Distance",
+                egui::Slider::new(&mut w.distance, WarningCfg::MIN_DISTANCE..=WarningCfg::MAX_DISTANCE)
+                    .step_by(0.05)
+                    .fixed_decimals(2)
+                    .suffix(" m"),
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut w.show, "Show the boundary");
+                ui.checkbox(&mut w.buzz, "Buzz the controller");
+            });
+        }
+        ui.checkbox(&mut w.always_show, "Always show the boundary");
+        if off && (w.enabled || w.always_show) {
+            note(ui, "The boundary is turned off (Floor page), so only the buzz warns you.");
+        } else if w.enabled && !v.status.walls_found {
+            note(ui, "Set up a boundary in SteamVR's Room Setup first.");
+        }
+    });
+}
+
 /// SteamVR's boundary: turned off altogether, or how visible it is.
 fn boundary_card(ui: &mut egui::Ui, s: &mut Settings, v: &View) {
     let b = &mut s.boundary;
@@ -978,8 +1021,8 @@ fn boundary_card(ui: &mut egui::Ui, s: &mut Settings, v: &View) {
 }
 
 fn autoturn_page(ui: &mut egui::Ui, s: &mut Settings, v: &View) {
-    let a = &mut s.autoturn;
     ui.columns(2, |c| {
+        let a = &mut s.autoturn;
         card(&mut c[0], icons::AUTOTURN, "Auto-turn", |ui| {
             ui.checkbox(&mut a.enabled, "Turn the world when I walk up to a wall");
             slider_row(ui, "Turn at", egui::Slider::new(&mut a.distance, 0.1..=1.0).step_by(0.05).fixed_decimals(2).suffix(" m"));
@@ -992,13 +1035,13 @@ fn autoturn_page(ui: &mut egui::Ui, s: &mut Settings, v: &View) {
             }
             note(ui, "Keep walking \"forward\" in the game and you walk along the wall in your room.");
         });
-        if v.wireless {
-            return;
+        if !v.wireless {
+            card(&mut c[1], icons::CABLE, "Untwist the cable", |ui| {
+                slider_row(ui, "After", egui::Slider::new(&mut a.untangle_turns, 0.5..=5.0).step_by(0.5).suffix(" turns"));
+                note(ui, "Facing a wall with the cable twisted this much, auto-turn turns you the way that unwinds it.");
+            });
         }
-        card(&mut c[1], icons::CABLE, "Untwist the cable", |ui| {
-            slider_row(ui, "After", egui::Slider::new(&mut a.untangle_turns, 0.5..=5.0).step_by(0.5).suffix(" turns"));
-            note(ui, "Facing a wall with the cable twisted this much, auto-turn turns you the way that unwinds it.");
-        });
+        warning_card(&mut c[1], s, v);
     });
 }
 
