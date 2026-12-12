@@ -7,7 +7,13 @@
 
 Alternative to **OVR Advanced Settings** · Free · Windows · SteamVR · MIT OR Apache-2.0
 
-**[Download](https://github.com/rsvr-apps/RSPlayspace/releases)** · [Website](https://rsvr-apps.github.io/rsplayspace/) · or install with [RSVR Setup](https://github.com/rsvr-apps/RSVR-Setup/releases)
+<p align="center">
+<a href="https://github.com/rsvr-apps/RSPlayspace/releases/download/v0.1.0-beta.17/RSPlayspace-v0.1.0-beta.17-windows-x64.zip"><img src="https://img.shields.io/badge/Download-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
+&nbsp;
+<a href="https://github.com/rsvr-apps/RSPlayspace/releases/download/v0.1.0-beta.17/RSPlayspace-v0.1.0-beta.17-linux-x64.tar.gz"><img src="https://img.shields.io/badge/Download-Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Download for Linux"></a>
+</p>
+
+[All downloads](https://github.com/rsvr-apps/RSPlayspace/releases) · [Website](https://rsvr-apps.github.io/rsplayspace/) · or install with [RSVR Setup](https://github.com/rsvr-apps/RSVR-Setup/releases)
 
 > Public beta. Tested on a Steam Frame (with its own and Index controllers); other headsets are covered by simulated tests and should work. Reports welcome: [issues](https://github.com/rsvr-apps/RSPlayspace/issues).
 
@@ -18,6 +24,7 @@ Alternative to **OVR Advanced Settings** · Free · Windows · SteamVR · MIT OR
 **Move**
 
 - Hold the grab button and pull the world around you, hand over hand
+- Grab speed from 0.25× to 20×, with one-tap presets
 - Optionally turn the world with your wrist
 - See and nudge your offset in 10 cm steps
 - Save offsets by name and bring the last one back at start
