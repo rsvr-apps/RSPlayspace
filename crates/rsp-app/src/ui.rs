@@ -794,6 +794,30 @@ fn move_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Action
             slider_row(ui, "Up / down", egui::Slider::new(&mut s.height.speed, 0.1..=3.0).step_by(0.1).fixed_decimals(1).suffix(" m/s"));
             note(ui, "The toggle lifts you by this much and puts you back: stand tall while you sit. No default buttons: bind Height toggle, Move up and Move down in Controller bindings.");
         });
+        card(&mut c[1], icons::MOVE, "Fling and gravity", |ui| {
+            ui.label(body_muted("Throw yourself around. Grab again to stop."));
+            let r = ui.checkbox(&mut s.grab.fling, "Fling: let go mid-swing and keep gliding");
+            track(ui, "Fling", r);
+            ui.add_enabled_ui(s.grab.fling, |ui| {
+                ui.add_enabled_ui(s.grab.turn_with_hand, |ui| {
+                    ui.checkbox(&mut s.grab.spin, "Keep spinning")
+                        .on_disabled_hover_text("Turn on Turn with your wrist first");
+                });
+                slider_row(ui, "Glide", egui::Slider::new(&mut s.grab.glide_s, 0.3..=5.0).logarithmic(true).fixed_decimals(1).suffix(" s"));
+            });
+            let r = ui.checkbox(&mut s.grab.gravity, "Gravity: fall back to the floor");
+            track(ui, "Gravity", r);
+            ui.add_enabled_ui(s.grab.gravity, |ui| {
+                slider_row(ui, "Pull", egui::Slider::new(&mut s.grab.gravity_g, 1.0..=20.0).fixed_decimals(1).suffix(" m/s²"));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(body_muted("Presets"));
+                    ui.add_space(6.0);
+                    choice(ui, &mut s.grab.gravity_g, &[(1.6, "Moon"), (3.7, "Mars"), (9.8, "Earth"), (20.0, "Heavy")]);
+                });
+            });
+            note(ui, "Pull down hard and let go to jump. You land on your real floor, or where the height toggle put you; Move up and down hover. Off while lying down.");
+        });
         card(&mut c[1], icons::TURN, "Lying down", |ui| {
             ui.horizontal(|ui| {
                 let on = v.offset.is_tilted();

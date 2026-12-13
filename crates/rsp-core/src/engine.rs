@@ -15,9 +15,10 @@
 //! SteamVR is behind [`Runtime`], so the rules are tested against a fake.
 
 use crate::autoturn::{walls_from_quads, AutoTurn, Twist, Wall};
+use crate::fling::{Coast, Trail};
 use crate::pause::Correction;
 use crate::settings::{OnRecenter, Pivot, Room, Settings};
-use crate::space::{self, valid_zero_pose, yaw_of, Grab, GrabAxes, Offset};
+use crate::space::{self, valid_zero_pose, wrap, yaw_of, Grab, GrabAxes, Offset};
 use glam::{Affine3A, Vec2, Vec3};
 
 /// The chaperone calls the engine needs.
@@ -174,6 +175,8 @@ pub struct Status {
     /// is in charge).
     pub streaming: bool,
     pub grabbing: Option<Side>,
+    /// Still moving after a fling, or falling.
+    pub coasting: bool,
     /// Physical turns since start (cable twist).
     pub turns: f32,
     /// Last thing worth telling the user.
@@ -270,6 +273,10 @@ pub struct Engine {
     /// overlays of other apps need [`Engine::pause_correction`].
     withheld: bool,
     grab: Option<(Side, Affine3A)>,
+    /// The grab's last steps, for a fling.
+    trail: Trail,
+    /// Moving on after letting go (fling, spin, gravity).
+    coast: Coast,
     was_held: [bool; 2],
     walls: Vec<Wall>,
     pub twist: Twist,
@@ -323,6 +330,8 @@ impl Engine {
             dash_was_open: false,
             withheld: false,
             grab: None,
+            trail: Trail::default(),
+            coast: Coast::default(),
             was_held: [false; 2],
             walls: Vec::new(),
             twist: Twist::default(),
@@ -400,11 +409,13 @@ impl Engine {
         self.offset = Offset::ZERO;
         self.raised = None;
         self.grab = None;
+        self.coast = Coast::default();
     }
 
     /// Go to a saved offset.
     pub fn load_offset(&mut self, o: Offset) {
         self.offset = o;
+        self.coast = Coast::default();
         self.raised = None;
     }
 
@@ -458,6 +469,7 @@ impl Engine {
             .unwrap_or(head);
         self.offset = self.offset.tilted_to(&head, eye_m);
         self.grab = None;
+        self.coast = Coast::default();
         self.status.note = "The world is tilted to your head".into();
         tracing::info!("lying down: {:?}", self.offset);
     }
@@ -477,6 +489,7 @@ impl Engine {
         if self.offset.is_tilted() {
             self.offset = self.level_offset();
             self.grab = None;
+            self.coast = Coast::default();
             self.status.note = "The world is level again".into();
             tracing::info!("level again: {:?}", self.offset);
         }
@@ -562,6 +575,7 @@ impl Engine {
             self.preview_gone();
             self.custom_put = None;
             self.grab = None;
+            self.coast = Coast::default();
         }
         if f.room_setup_committed && self.room_setup {
             tracing::info!("room setup done: new room, offset cleared");
@@ -591,6 +605,7 @@ impl Engine {
                 self.preview_gone();
                 self.custom_put = None;
                 self.grab = None;
+                self.coast = Coast::default();
                 self.resync_at = None;
                 if self.bounds_forced {
                     rt.force_bounds(false);
@@ -660,8 +675,11 @@ impl Engine {
         }
         let before = self.offset;
         if !f.dashboard_open {
-            self.drag(s, f);
+            self.drag(s, f, dt);
             let pivot = self.pivot(s, f);
+            if self.grab.is_none() {
+                self.coast_on(s, f, dt, pivot);
+            }
             if f.snap != 0 {
                 self.offset = self
                     .offset
@@ -707,7 +725,10 @@ impl Engine {
         // Keep mode: once the recenters have stopped (and you've let go),
         // re-read the new centre; `apply` puts the offset back on it.
         if let Some(t) = self.resync_at {
-            if self.grab.is_none() && f.now - t >= s.recenter.quiet_ms as f64 / 1000.0 {
+            if self.grab.is_none()
+                && self.coast.is_still()
+                && f.now - t >= s.recenter.quiet_ms as f64 / 1000.0
+            {
                 self.resync_at = None;
                 if self.live_moved(rt) {
                     rt.show_preview(false);
@@ -751,7 +772,8 @@ impl Engine {
         self.status.buzz = if w.buzz { step.buzz } else { [false; 2] };
 
         // ── Bounds while moving, near a wall, or always.
-        let moving = self.grab.is_some();
+        let moving = self.grab.is_some() || !self.coast.is_still();
+        self.status.coasting = !self.coast.is_still();
         let want = (s.grab.show_bounds && moving) || w.always_show || (step.near && w.show);
         if want != self.bounds_forced {
             rt.force_bounds(want);
@@ -972,7 +994,7 @@ impl Engine {
         })
     }
 
-    fn drag(&mut self, s: &Settings, f: &Frame) {
+    fn drag(&mut self, s: &Settings, f: &Frame, dt: f32) {
         let enabled = [s.grab.left, s.grab.right];
         // The hand that pressed last wins (hand over hand climbing).
         for side in Side::BOTH {
@@ -984,6 +1006,11 @@ impl Engine {
                     f.hands[i].is_some()
                 );
                 if let Some(p) = f.hands[i] {
+                    if self.grab.is_none() {
+                        // Catch yourself mid-flight.
+                        self.trail.clear();
+                        self.coast = Coast::default();
+                    }
                     self.grab = Some((side, p));
                 }
             } else if !held && self.was_held[i] {
@@ -1003,6 +1030,9 @@ impl Engine {
                     (true, Some(p)) => Some((other, p)),
                     _ => None,
                 };
+                if self.grab.is_none() {
+                    self.let_go(s, f.now);
+                }
             }
         }
         self.status.grabbing = self.grab.map(|g| g.0);
@@ -1034,9 +1064,49 @@ impl Engine {
             if jump.length() > 1.0 {
                 tracing::info!("large drag step {jump} m");
             }
+            // This step as a turn about the pivot, then a move: what a
+            // fling carries on with.
+            let angle = wrap(next.yaw - self.offset.yaw);
+            let turned = self.offset.turned(angle, pivot);
+            let t = (turned.affine().inverse() * next.affine()).translation;
+            self.trail.push(f.now, dt, Vec3::from(t), angle);
             self.offset = next;
         }
         self.grab = Some((side, now));
+    }
+
+    /// Let go: a fast enough swing carries on (fling).
+    fn let_go(&mut self, s: &Settings, now: f64) {
+        if s.grab.fling {
+            if let Some((slide, spin)) = self.trail.throw(now) {
+                self.coast = Coast {
+                    slide,
+                    spin: if s.grab.spin { spin } else { 0.0 },
+                };
+                tracing::debug!("flung: {slide} m/s, {spin} rad/s");
+            }
+        }
+        self.trail.clear();
+    }
+
+    /// Not holding on: glide, spin and fall.
+    fn coast_on(&mut self, s: &Settings, f: &Frame, dt: f32, pivot: Vec3) {
+        // Lying down there's no "down" to fall to.
+        let gravity = (s.grab.gravity && !self.offset.is_tilted())
+            .then_some(s.grab.gravity_g.clamp(0.5, 30.0));
+        if gravity.is_some() && f.lift != 0.0 {
+            // Move up / down hovers.
+            self.coast.slide.y = 0.0;
+        }
+        // The floor is where the height toggle put it.
+        let height = -self.raised.unwrap_or(0.0) - self.offset.pos[1];
+        let (angle, t) = self.coast.step(dt, s.grab.glide_s, gravity, height);
+        if angle != 0.0 {
+            self.offset = self.offset.turned(angle, pivot);
+        }
+        if t != Vec3::ZERO {
+            self.offset = self.offset.translated(t);
+        }
     }
 
     fn measure_floor(&mut self, rt: &dyn Runtime, s: &mut Settings, f: &Frame) {
@@ -1442,6 +1512,165 @@ mod tests {
         e.tick(&rt, &mut s, &grab_frame(0.1, h1, false));
         assert!(!e.offset.is_zero());
         assert!((e.offset.pos[2] - 0.5).abs() < 1e-3, "{:?}", e.offset);
+    }
+
+    /// Grab, move the hand by `step` per frame for `frames` frames at
+    /// 90 Hz, let go. Returns the time of letting go.
+    fn swing_and_let_go(e: &mut Engine, rt: &Fake, s: &mut Settings, from: Vec3, step: Vec3, frames: usize) -> f64 {
+        let dt = 1.0 / 90.0;
+        let mut p = from;
+        for k in 0..=frames {
+            e.tick(rt, s, &grab_frame(k as f64 * dt, at(p.x, p.y, p.z), true));
+            p += step;
+        }
+        let t = (frames + 1) as f64 * dt;
+        e.tick(rt, s, &grab_frame(t, at(p.x - step.x, p.y - step.y, p.z - step.z), false));
+        t
+    }
+
+    fn coast_for(e: &mut Engine, rt: &Fake, s: &mut Settings, from: f64, secs: f64) -> f64 {
+        let dt = 1.0 / 90.0;
+        let mut t = from;
+        while t < from + secs {
+            t += dt;
+            e.tick(rt, s, &frame(t));
+        }
+        t
+    }
+
+    #[test]
+    fn a_fling_glides_on_and_stops() {
+        let rt = Fake::new(base());
+        let mut s = settings();
+        s.grab.fling = true;
+        let mut e = Engine::new(&rt, Offset::ZERO, None);
+        // 4 m/s towards you.
+        let t = swing_and_let_go(&mut e, &rt, &mut s, Vec3::new(0.2, 1.0, -0.4), Vec3::new(0.0, 0.0, 4.0 / 90.0), 20);
+        let let_go = e.offset.pos[2];
+        assert!(e.status.coasting);
+        coast_for(&mut e, &rt, &mut s, t, 10.0);
+        let glided = e.offset.pos[2] - let_go;
+        // About speed × glide time, straight on.
+        assert!((5.0..6.5).contains(&glided), "glided {glided} m");
+        assert!(e.offset.pos[0].abs() < 1e-3 && e.offset.pos[1].abs() < 1e-3, "{:?}", e.offset);
+        assert!(!e.status.coasting);
+    }
+
+    #[test]
+    fn without_fling_letting_go_stops_dead() {
+        let rt = Fake::new(base());
+        let mut s = settings();
+        let mut e = Engine::new(&rt, Offset::ZERO, None);
+        let t = swing_and_let_go(&mut e, &rt, &mut s, Vec3::new(0.2, 1.0, -0.4), Vec3::new(0.0, 0.0, 4.0 / 90.0), 20);
+        let at_release = e.offset;
+        coast_for(&mut e, &rt, &mut s, t, 1.0);
+        assert_eq!(e.offset, at_release);
+    }
+
+    #[test]
+    fn grabbing_again_catches_a_fling() {
+        let rt = Fake::new(base());
+        let mut s = settings();
+        s.grab.fling = true;
+        let mut e = Engine::new(&rt, Offset::ZERO, None);
+        let t = swing_and_let_go(&mut e, &rt, &mut s, Vec3::new(0.2, 1.0, -0.4), Vec3::new(0.0, 0.0, 4.0 / 90.0), 20);
+        let t = coast_for(&mut e, &rt, &mut s, t, 0.2);
+        let hand = at(0.0, 1.0, 0.0);
+        e.tick(&rt, &mut s, &grab_frame(t, hand, true));
+        let caught = e.offset;
+        for k in 1..30 {
+            e.tick(&rt, &mut s, &grab_frame(t + k as f64 / 90.0, hand, true));
+        }
+        assert!((Vec3::from(e.offset.pos) - Vec3::from(caught.pos)).length() < 1e-4);
+        assert!(!e.status.coasting);
+    }
+
+    #[test]
+    fn a_spin_keeps_turning_and_slows_down() {
+        let rt = Fake::new(base());
+        let mut s = settings();
+        s.grab.fling = true;
+        s.grab.turn_with_hand = true;
+        let mut e = Engine::new(&rt, Offset::ZERO, None);
+        // Twist the wrist at 90°/s for a third of a second, then let go.
+        let dt = 1.0 / 90.0;
+        let w = std::f32::consts::FRAC_PI_2;
+        for k in 0..=30 {
+            let hand = Affine3A::from_rotation_translation(glam::Quat::from_rotation_y(w * k as f32 * dt), Vec3::new(0.0, 1.0, -0.3));
+            e.tick(&rt, &mut s, &grab_frame(k as f64 * dt as f64, hand, true));
+        }
+        let hand = Affine3A::from_rotation_translation(glam::Quat::from_rotation_y(w * 30.0 * dt), Vec3::new(0.0, 1.0, -0.3));
+        e.tick(&rt, &mut s, &grab_frame(31.0 * dt as f64, hand, false));
+        let yaw0 = e.offset.yaw;
+        coast_for(&mut e, &rt, &mut s, 31.0 * dt as f64, 10.0);
+        // About ω × glide time more.
+        let more = wrap(e.offset.yaw - yaw0).abs();
+        assert!((1.8..2.6).contains(&more), "turned on {more} rad");
+        // About your head: it hasn't moved in the room.
+        assert!(e.offset.pos[1].abs() < 1e-3);
+        // Spin off: the glide stops at once.
+        let mut e = Engine::new(&rt, Offset::ZERO, None);
+        s.grab.spin = false;
+        for k in 0..=30 {
+            let hand = Affine3A::from_rotation_translation(glam::Quat::from_rotation_y(w * k as f32 * dt), Vec3::new(0.0, 1.0, -0.3));
+            e.tick(&rt, &mut s, &grab_frame(k as f64 * dt as f64, hand, true));
+        }
+        e.tick(&rt, &mut s, &grab_frame(31.0 * dt as f64, hand, false));
+        let yaw0 = e.offset.yaw;
+        coast_for(&mut e, &rt, &mut s, 31.0 * dt as f64, 1.0);
+        assert!(wrap(e.offset.yaw - yaw0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn gravity_drops_you_back_onto_the_floor() {
+        let rt = Fake::new(base());
+        let mut s = settings();
+        s.grab.gravity = true;
+        let mut e = Engine::new(&rt, Offset::ZERO, None);
+        // Climb a metre up (pull the hand down), then hold still and let go.
+        let t = swing_and_let_go(&mut e, &rt, &mut s, Vec3::new(0.0, 1.5, -0.3), Vec3::new(0.0, -0.01, 0.0), 100);
+        let t = coast_for(&mut e, &rt, &mut s, t, 0.0);
+        assert!((e.offset.pos[1] + 1.0).abs() < 0.02, "{:?}", e.offset);
+        coast_for(&mut e, &rt, &mut s, t, 2.0);
+        assert!(e.offset.pos[1].abs() < 1e-4, "{:?}", e.offset);
+        assert!(!e.status.coasting);
+    }
+
+    #[test]
+    fn a_jump_goes_up_and_lands_on_the_floor() {
+        let rt = Fake::new(base());
+        let mut s = settings();
+        s.grab.fling = true;
+        s.grab.gravity = true;
+        let mut e = Engine::new(&rt, Offset::ZERO, None);
+        // Pull down at 4 m/s: thrown upwards.
+        let mut t = swing_and_let_go(&mut e, &rt, &mut s, Vec3::new(0.0, 1.5, -0.3), Vec3::new(0.0, -4.0 / 90.0, 0.0), 10);
+        let let_go = -e.offset.pos[1];
+        let mut top = let_go;
+        for _ in 0..90 * 4 {
+            t = coast_for(&mut e, &rt, &mut s, t, 1.0 / 90.0);
+            top = top.max(-e.offset.pos[1]);
+            assert!(e.offset.pos[1] <= 1e-4, "through the floor: {:?}", e.offset);
+        }
+        // v²/2g ≈ 0.8 m above where you let go.
+        assert!((0.6..1.0).contains(&(top - let_go)), "rose {} m", top - let_go);
+        assert!(e.offset.pos[1].abs() < 1e-4);
+    }
+
+    #[test]
+    fn gravity_lands_on_the_raised_floor() {
+        let rt = Fake::new(base());
+        let mut s = settings();
+        s.grab.gravity = true;
+        s.height.toggle_m = 0.3;
+        let mut e = Engine::new(&rt, Offset::ZERO, None);
+        let mut f = frame(0.0);
+        f.height_toggle = true;
+        e.tick(&rt, &mut s, &f);
+        let t = coast_for(&mut e, &rt, &mut s, 0.0, 2.0);
+        // The toggle's lift is where you stand now, not something to fall from.
+        assert!((e.offset.pos[1] + 0.3).abs() < 1e-4, "{:?}", e.offset);
+        let _ = t;
     }
 
     #[test]

@@ -4,6 +4,7 @@
 pub mod autoturn;
 pub mod boundary;
 pub mod engine;
+pub mod fling;
 pub mod migrate;
 pub mod pause;
 pub mod settings;

@@ -69,6 +69,16 @@ pub struct GrabCfg {
     pub lock_z: bool,
     /// Show the chaperone bounds while the playspace is moving.
     pub show_bounds: bool,
+    /// Let go mid-swing and keep gliding.
+    pub fling: bool,
+    /// A fling keeps turning too (with "Turn with your wrist").
+    pub spin: bool,
+    /// Seconds a fling takes to slow to about a third.
+    pub glide_s: f32,
+    /// Fall back to the floor when you let go above it.
+    pub gravity: bool,
+    /// m/s².
+    pub gravity_g: f32,
     /// Which grab-defaults revision these settings have had (see
     /// [`GrabCfg::upgrade`]); missing in older files, so 0 (not the
     /// struct default, which is the current revision for fresh settings).
@@ -105,6 +115,11 @@ impl Default for GrabCfg {
             lock_y: false,
             lock_z: false,
             show_bounds: false,
+            fling: false,
+            spin: true,
+            glide_s: 1.5,
+            gravity: false,
+            gravity_g: 9.8,
             defaults_rev: GRAB_DEFAULTS_REV,
         }
     }

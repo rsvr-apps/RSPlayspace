@@ -29,6 +29,7 @@ Alternative to **OVR Advanced Settings** · Free · Windows · SteamVR · MIT OR
 - See and nudge your offset in 10 cm steps
 - Save offsets by name and bring the last one back at start
 - Height buttons: stand tall while you sit, and back
+- Fling and gravity: let go mid-swing to glide or spin on, jump and fall back to the floor (off by default)
 
 **Lying down**
 
@@ -81,6 +82,11 @@ OVR Advanced Settings is a big settings suite, and I only used it to move my pla
   you. Grab with the other hand to carry on hand over hand. Optionally
   turns the world with your wrist, with per-axis locks and a speed
   multiplier
+- **Fling and gravity** (off by default): let go mid-swing and keep
+  gliding, slowing down over a glide time you set; with Turn with your
+  wrist, a twist keeps spinning. Gravity pulls you back down to your
+  floor (Moon, Mars, Earth or heavy), so pulling down hard and letting
+  go is a jump. Grab again to stop in mid-air
 - **Offset:** see and nudge where you've moved (10 cm steps or typed in),
   reset it, or use SteamVR's recenter
 - **Recenter behaviour:** "Automatic" keeps your offset on headsets that
