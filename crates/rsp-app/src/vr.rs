@@ -10,7 +10,7 @@ use rsp_core::boundary::{self, Key};
 use rsp_core::engine::{Engine, Frame, Pad, Runtime};
 use rsp_core::pause;
 use rsp_core::settings::{Profile, Settings};
-use rsp_core::space::{from_m34, to_m34, Offset};
+use rsp_core::space::{from_m34, to_m34};
 use rsp_openvr::chaperone::Universe;
 use rsp_openvr::{Chaperone, ChaperoneSetup, ConfigFile, Hand, HmdMatrix34_t, OpenVr};
 use std::path::Path;
@@ -440,11 +440,12 @@ pub fn run(
     let mut icon_ok = false;
     let mut icon_at = Instant::now();
 
-    let start_offset = if s.offsets.restore {
-        s.offsets.last
-    } else {
-        Offset::ZERO
-    };
+    // Each headset has its own last offset (its own room).
+    let was = s.offsets.headset.clone();
+    let start_offset = s.offsets.start_for(&system.hmd_identity());
+    if !was.is_empty() && was != s.offsets.headset {
+        info!("headset changed ({was} -> {}): its own last offset {:?}", s.offsets.headset, start_offset.pos);
+    }
     let mut engine = Engine::new(&steam, start_offset, s.offsets.room.take());
     // The cable is as twisted as when SteamVR last closed. This PC's own
     // file, not settings.toml (that one syncs with the Steam Frame).

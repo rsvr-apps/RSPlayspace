@@ -43,6 +43,8 @@ pub static SCHEMA: Schema = Schema {
         "debug",
         // The offset in effect and the room setup behind it: this tracking space.
         "offsets.last",
+        "offsets.headset",
+        "offsets.others",
         "offsets.room",
         // The sync switch itself is per device.
         "sync",

@@ -367,7 +367,16 @@ pub struct OffsetsCfg {
     /// Put the last offset back when the app starts. On by default
     /// (tester: "it resets me to initial position" every session).
     pub restore: bool,
+    /// The headset [`Self::last`] belongs to (SteamVR's model, maker and
+    /// type); empty in files from before.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub headset: String,
     pub last: Offset,
+    /// Every other headset's last offset. Each headset tracks its own
+    /// room, so one's offset means nothing in another's: an Index offset
+    /// put back on a Steam Frame started the owner 2.4 m in the air.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub others: std::collections::BTreeMap<String, Offset>,
     /// While an offset is saved into SteamVR's room setup: the room setup
     /// without it. A run that crashed puts this back at the next start.
     pub room: Option<Room>,
@@ -375,11 +384,35 @@ pub struct OffsetsCfg {
     pub profiles: Vec<Profile>,
 }
 
+impl OffsetsCfg {
+    /// The offset to start with on `headset` (empty: not known yet). A
+    /// different headset than last time puts the old one's offset aside
+    /// and takes its own back (none yet: no offset).
+    pub fn start_for(&mut self, headset: &str) -> Offset {
+        if !headset.is_empty() && headset != self.headset {
+            // A file from before names no headset: its offset is taken
+            // as this one's.
+            if !self.headset.is_empty() {
+                self.others.insert(std::mem::take(&mut self.headset), self.last);
+                self.last = self.others.remove(headset).unwrap_or(Offset::ZERO);
+            }
+            self.headset = headset.to_owned();
+        }
+        if self.restore {
+            self.last
+        } else {
+            Offset::ZERO
+        }
+    }
+}
+
 impl Default for OffsetsCfg {
     fn default() -> Self {
         OffsetsCfg {
             restore: true,
+            headset: String::new(),
             last: Offset::default(),
+            others: Default::default(),
             room: None,
             profiles: Vec::new(),
         }
@@ -451,6 +484,34 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    /// Owner: an offset made with the Index was put back on the Steam
+    /// Frame (another room) and started them 2.4 m in the air.
+    #[test]
+    fn each_headset_starts_from_its_own_offset() {
+        let off = |x: f32, y: f32| Offset { pos: [x, y, 0.0], ..Offset::ZERO };
+        // A file from before: the offset has no headset yet, kept once.
+        let mut o = OffsetsCfg { last: off(1.6, -2.4), ..Default::default() };
+        assert_eq!(o.start_for("index"), off(1.6, -2.4));
+        assert_eq!(o.headset, "index");
+        // Not known yet at start: carry on with the last one.
+        assert_eq!(o.start_for(""), off(1.6, -2.4));
+        // Another headset: starts clean, the Index's offset put aside.
+        assert_eq!(o.start_for("frame"), Offset::ZERO);
+        o.last = off(0.5, 0.0);
+        // Back on the Index: its offset again; the Frame's put aside.
+        assert_eq!(o.start_for("index"), off(1.6, -2.4));
+        assert_eq!(o.others.get("frame"), Some(&off(0.5, 0.0)));
+        assert_eq!(o.start_for("frame"), off(0.5, 0.0));
+        // Restore off: nothing put back, but each keeps its own.
+        o.restore = false;
+        assert_eq!(o.start_for("index"), Offset::ZERO);
+        assert_eq!(o.last, off(1.6, -2.4));
+        // It survives the settings file.
+        let text = toml::to_string(&Settings { offsets: o.clone(), ..Default::default() }).unwrap();
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(back.offsets, o);
+    }
+
     use super::*;
 
     #[test]
