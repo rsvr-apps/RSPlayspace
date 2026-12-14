@@ -446,6 +446,15 @@ pub fn run(
         Offset::ZERO
     };
     let mut engine = Engine::new(&steam, start_offset, s.offsets.room.take());
+    // The cable is as twisted as when SteamVR last closed. This PC's own
+    // file, not settings.toml (that one syncs with the Steam Frame).
+    let twist_path = settings_path.with_file_name("cable-twist.txt");
+    if let Ok(text) = std::fs::read_to_string(&twist_path) {
+        if engine.twist.resume(&text) {
+            info!("cable twist carried over: {:.1} turns", engine.twist.turns());
+        }
+    }
+    let mut twist_saved = (engine.twist.total, Instant::now());
     let mut stream = StreamCheck::new();
     // Preferences shared with the other copy (Steam Frame <-> PC) while
     // the Frame streams this PC.
@@ -760,6 +769,14 @@ pub fn run(
             dirty_ui = true;
         }
 
+        // ── The cable twist, every few seconds while it changes.
+        if twist_saved.1.elapsed() >= Duration::from_secs(5) && (engine.twist.total - twist_saved.0).abs() > 0.05 {
+            if let Err(e) = std::fs::write(&twist_path, engine.twist.to_text()) {
+                warn!("saving cable twist: {e}");
+            }
+            twist_saved = (engine.twist.total, Instant::now());
+        }
+
         // ── Save settings a second after the last change.
         if s != saved {
             save_at.get_or_insert(Instant::now() + Duration::from_secs(1));
@@ -778,6 +795,9 @@ pub fn run(
     }
 
     engine.shutdown(&steam);
+    if engine.twist.total != twist_saved.0 {
+        let _ = std::fs::write(&twist_path, engine.twist.to_text());
+    }
     sync.hub().flush();
     if let Ok(store) = &vr_settings {
         store.0.remove_section(pause::SECTION);

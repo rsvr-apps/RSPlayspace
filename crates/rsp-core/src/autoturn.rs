@@ -98,6 +98,25 @@ impl Twist {
     pub fn reset(&mut self) {
         self.total = 0.0;
     }
+
+    /// The total as text, to carry it to the next session (the cable is
+    /// as twisted after a restart as before it).
+    pub fn to_text(&self) -> String {
+        format!("{}\n", self.total)
+    }
+
+    /// Carry over a total saved by [`Self::to_text`]. Only the turns
+    /// come back, not the heading: the room may have been set up again
+    /// in between. Unreadable or absurd text is ignored (false).
+    pub fn resume(&mut self, text: &str) -> bool {
+        match text.trim().parse::<f32>() {
+            Ok(t) if t.is_finite() && t.abs() <= 100.0 * TAU => {
+                self.total = t;
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Auto-turn state between frames.
@@ -255,6 +274,32 @@ mod tests {
         assert_eq!(w.len(), 1);
         assert!((w[0].a - w[0].b).length() > 1.9);
         assert!((w[0].distance(Vec2::new(1.0, 0.5)) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_twist_carries_over_to_the_next_session() {
+        let mut t = Twist::default();
+        t.update(Some(0.0));
+        for i in 1..=30 {
+            t.update(Some(wrap(i as f32 * 0.5)));
+        }
+        let text = t.to_text();
+        let mut next = Twist::default();
+        assert!(next.resume(&text));
+        assert!((next.turns() - t.turns()).abs() < 1e-4, "{} vs {}", next.turns(), t.turns());
+        // A fresh heading: the first one adds nothing, later turns add on.
+        next.update(Some(2.0));
+        next.update(Some(2.5));
+        assert!((next.total - (t.total + 0.5)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_damaged_twist_file_starts_from_zero() {
+        for bad in ["", "abc", "NaN", "inf", "1e9"] {
+            let mut t = Twist::default();
+            assert!(!t.resume(bad), "{bad:?}");
+            assert_eq!(t.total, 0.0);
+        }
     }
 
     #[test]

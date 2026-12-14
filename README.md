@@ -134,7 +134,8 @@ I only needed to move my playspace, not a whole settings suite. Headsets that re
   dashboard is open (the offset still pauses so the dashboard is in reach)
   and is put back within about two seconds if another app reverts SteamVR's
   working copy. Nothing warns you about walls inside it Asked Valve for a real setting: [SteamVR-for-Linux#1104](https://github.com/ValveSoftware/SteamVR-for-Linux/issues/1104).
-- **Cable counter:** how many turns you've physically made
+- **Cable counter:** how many turns you've physically made, kept when
+  SteamVR restarts (the cable is still twisted); Reset sets it back to 0
 - **Profiles:** save offsets by name; optionally put the last one back at
   start
 - **Settings import:** on first start, OpenVR Advanced Settings' grab,
