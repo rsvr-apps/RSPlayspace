@@ -5,7 +5,7 @@
 
 **Move, turn and level your SteamVR playspace.**
 
-Alternative to **OVR Advanced Settings** · Free · Windows · SteamVR · MIT OR Apache-2.0
+Free · Windows · SteamVR · MIT OR Apache-2.0
 
 <p align="center">
 <a href="https://github.com/rsvr-apps/RSPlayspace/releases/download/v0.1.0-beta.18/RSPlayspace-v0.1.0-beta.18-windows-x64.zip"><img src="https://img.shields.io/badge/Download-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
@@ -60,8 +60,6 @@ Alternative to **OVR Advanced Settings** · Free · Windows · SteamVR · MIT OR
 - Turn SteamVR's boundary off, or dim or hide it
 - On the Steam Frame: stop the cameras turning on by themselves, or push the boundary lines out
 
-> Coming from OVR Advanced Settings? Your settings and saved offsets come over on first start, and RSPlayspace can turn OVRAS's autostart off so the two don't fight.
-
 ## Screenshots
 
 |   |   |
@@ -71,7 +69,7 @@ Alternative to **OVR Advanced Settings** · Free · Windows · SteamVR · MIT OR
 
 ## Why I made it
 
-OVR Advanced Settings is a big settings suite, and I only used it to move my playspace. Headsets that recenter themselves, like the Steam Frame, also need an offset that survives that. RSPlayspace does just that one job.
+I only needed to move my playspace, not a whole settings suite. Headsets that recenter themselves, like the Steam Frame, also need an offset that survives that. RSPlayspace does just that one job.
 
 <!-- /intro -->
 
@@ -139,7 +137,7 @@ OVR Advanced Settings is a big settings suite, and I only used it to move my pla
 - **Cable counter:** how many turns you've physically made
 - **Profiles:** save offsets by name; optionally put the last one back at
   start
-- **Coming from OpenVR Advanced Settings:** on first start, its grab,
+- **Settings import:** on first start, OpenVR Advanced Settings' grab,
   turn, recenter and auto-turn settings and saved offsets are brought over
   (it reads OVRAS's settings file, never changes it). If OVRAS still starts
   with SteamVR, RSPlayspace says so and can switch that off, so the two
