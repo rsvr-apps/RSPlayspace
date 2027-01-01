@@ -204,8 +204,11 @@ window on your desktop: the same pages as in the SteamVR dashboard.
   back.
 - **Closing the window** leaves RSPlayspace running as long as SteamVR
   does.
-- **When SteamVR starts RSPlayspace** no window opens. On the Steam Frame
-  itself there is none: the dashboard tab is the UI there.
+- **When SteamVR starts RSPlayspace** the window opens too, without taking
+  the keyboard from what you're doing, and closes again with SteamVR. To
+  keep it away, untick **Open it when SteamVR starts** on the About page.
+  On the Steam Frame itself there is none: the dashboard tab is the UI
+  there.
 
 ## Settings shared between your Steam Frame and your PC
 

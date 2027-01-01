@@ -87,6 +87,7 @@ struct Inner {
 #[derive(Default)]
 pub struct Shared {
     window_open: AtomicBool,
+    with_steamvr: AtomicBool,
     inner: Mutex<Inner>,
 }
 
@@ -101,6 +102,20 @@ impl Shared {
 
     pub fn set_window_open(&self, on: bool) {
         self.window_open.store(on, Ordering::Relaxed);
+    }
+
+    /// SteamVR started this copy, so it ends with SteamVR, window or not.
+    pub fn with_steamvr(&self) -> bool {
+        self.with_steamvr.load(Ordering::Relaxed)
+    }
+
+    pub fn set_with_steamvr(&self, on: bool) {
+        self.with_steamvr.store(on, Ordering::Relaxed);
+    }
+
+    /// Keep going without SteamVR: for a window you opened yourself.
+    pub fn stays_without_steamvr(&self) -> bool {
+        self.window_open() && !self.with_steamvr()
     }
 
     // ── The window's side.

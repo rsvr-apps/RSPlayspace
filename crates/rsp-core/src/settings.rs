@@ -21,6 +21,7 @@ pub struct Settings {
     pub updates: UpdatesCfg,
     pub debug: DebugCfg,
     pub sync: SyncCfg,
+    pub window: WindowCfg,
     /// Last: its profiles are an array of tables.
     pub offsets: OffsetsCfg,
 }
@@ -37,6 +38,20 @@ pub struct SyncCfg {
 impl Default for SyncCfg {
     fn default() -> Self {
         SyncCfg { enabled: true }
+    }
+}
+
+/// The desktop window. Per device.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowCfg {
+    /// Open it when SteamVR starts RSPlayspace.
+    pub with_steamvr: bool,
+}
+
+impl Default for WindowCfg {
+    fn default() -> Self {
+        WindowCfg { with_steamvr: true }
     }
 }
 

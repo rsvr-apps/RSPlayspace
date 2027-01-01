@@ -2,7 +2,8 @@
 //! normal window (winit + egui-winit + wgpu), for changing settings without
 //! the headset on, or without SteamVR running at all.
 //!
-//! It opens when you start RSPlayspace yourself, never when SteamVR does.
+//! It opens when you start RSPlayspace yourself and, unless that's turned
+//! off, with SteamVR (behind the scenes: it doesn't take the keyboard).
 //! Closing it leaves RSPlayspace running while SteamVR runs. Nothing is
 //! drawn unless something changed, and its GPU device only exists while
 //! it's open.
@@ -121,10 +122,11 @@ struct Win {
 }
 
 impl Win {
-    fn open<T>(elwt: &EventLoopWindowTarget<T>, visible: bool) -> Result<Win> {
+    fn open<T>(elwt: &EventLoopWindowTarget<T>, visible: bool, focus: bool) -> Result<Win> {
         let mut builder = WindowBuilder::new()
             .with_title("RSPlayspace")
             .with_visible(visible)
+            .with_active(focus)
             .with_window_icon(window_icon())
             .with_min_inner_size(LogicalSize::new(MIN.0, MIN.1));
         // Windows: the taskbar wants the big icon as well.
@@ -305,7 +307,9 @@ fn run_loop(
     event_loop
         .run(move |event, elwt| match event {
             Event::NewEvents(StartCause::Init) if open_now => {
-                open(&mut win, elwt, &shared, visible)
+                // With SteamVR: don't take the keyboard from what you're doing.
+                let focus = !shared.with_steamvr();
+                open(&mut win, elwt, &shared, visible, focus)
             }
             Event::UserEvent(Wake::Show) => match &win {
                 Some(w) => {
@@ -318,7 +322,7 @@ fn run_loop(
                     ));
                     w.window.request_redraw();
                 }
-                None => open(&mut win, elwt, &shared, visible),
+                None => open(&mut win, elwt, &shared, visible, true),
             },
             Event::UserEvent(Wake::Quit) => elwt.exit(),
             Event::WindowEvent { event, window_id } => {
@@ -373,8 +377,9 @@ fn open<T>(
     elwt: &EventLoopWindowTarget<T>,
     shared: &Shared,
     visible: bool,
+    focus: bool,
 ) {
-    match Win::open(elwt, visible) {
+    match Win::open(elwt, visible, focus) {
         Ok(w) => {
             info!("window open");
             w.window.request_redraw();
@@ -469,7 +474,7 @@ mod tests {
         use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
         el.run_on_demand(|event, elwt| {
             if let Event::NewEvents(StartCause::Init) = event {
-                let mut w = Win::open(elwt, false).expect("window");
+                let mut w = Win::open(elwt, false, false).expect("window");
                 for _ in 0..3 {
                     w.draw(&shared);
                 }

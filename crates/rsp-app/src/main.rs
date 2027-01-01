@@ -1,8 +1,8 @@
 //! RSPlayspace: move, turn and level your SteamVR playspace.
 //!
 //! - no flags: run with SteamVR (it's an overlay app; SteamVR starts it).
-//!   Started by hand it also opens its desktop window, or the running
-//!   copy's.
+//!   It also opens its desktop window (with SteamVR: unless that's turned
+//!   off); started by hand while a copy runs, that copy's.
 //! - `--window`: open the desktop window, whoever starts it.
 //! - `--screenshot <dir>`: render every dashboard tab to 1920 × 1080 PNGs
 //!   (store pictures, UI checks), no headset.
@@ -49,12 +49,13 @@ fn main() {
             println!("{}", update::version_line());
             Ok(())
         }
-        // SteamVR starts us without a window, and so do old versions'
-        // updaters. You starting it means you want to see something.
+        // Started by SteamVR, a setting says whether the window opens. An
+        // update puts back what was there.
         _ => {
+            let by_steamvr = after_update.is_none() && procs::started_by_steamvr();
             let window = args.iter().any(|a| a == update::WINDOW_ARG)
-                || (after_update.is_none() && !procs::started_by_steamvr());
-            run_app(after_update.is_some(), window)
+                || (after_update.is_none() && !by_steamvr);
+            run_app(after_update.is_some(), window, by_steamvr)
         }
     };
     if let Err(e) = r {
@@ -63,7 +64,8 @@ fn main() {
     }
 }
 
-fn run_app(after_update: bool, window: bool) -> Result<()> {
+/// `window`: open the desktop window whatever the settings say.
+fn run_app(after_update: bool, window: bool, by_steamvr: bool) -> Result<()> {
     // After an update the old copy may still be letting go of the lock
     // (it waited up to 15 s already): keep trying a little longer.
     let mut tries = if after_update { 40 } else { 1 };
@@ -115,6 +117,7 @@ fn run_app(after_update: bool, window: bool) -> Result<()> {
             tracing::warn!("saving settings: {e:#}");
         }
     }
+    let window = window || (by_steamvr && s.window.with_steamvr);
     let mut updater = update::Updater::new(update::Mode::of_this_build());
     updater.state.updated = updated;
     let ses = session::Session {
@@ -128,6 +131,7 @@ fn run_app(after_update: bool, window: bool) -> Result<()> {
         Arc::new(control::Control::default()),
     );
     shared.set_window_open(window);
+    shared.set_with_steamvr(by_steamvr || (after_update && procs::steamvr_running()));
     // Later launches by hand open this copy's window.
     #[cfg(windows)]
     let signal = control::ShowSignal::create(control::SHOW_EVENT);

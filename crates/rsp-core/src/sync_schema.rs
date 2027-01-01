@@ -48,6 +48,8 @@ pub static SCHEMA: Schema = Schema {
         "offsets.room",
         // The sync switch itself is per device.
         "sync",
+        // Each desktop has its own window.
+        "window",
     ],
     atomic: &["offsets.profiles"],
     empty_lists: &[],
@@ -103,6 +105,7 @@ mod tests {
             "offsets.last",
             "offsets.room",
             "sync",
+            "window",
             "grab.defaults_rev",
         ] {
             assert!(

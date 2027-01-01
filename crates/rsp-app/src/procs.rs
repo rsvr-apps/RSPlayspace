@@ -14,8 +14,7 @@ pub fn steamvr_running() -> bool {
     list().iter().any(|p| is(&p.name, "vrserver"))
 }
 
-/// SteamVR started this copy (its server does, for overlay apps): no
-/// window then, the dashboard tab is the UI. Looks a few parents up, for
+/// SteamVR started this copy (its server does, for overlay apps). Looks a few parents up, for
 /// launch wrappers on Linux.
 pub fn started_by_steamvr() -> bool {
     under_steamvr(&list(), std::process::id())

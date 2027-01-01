@@ -1136,6 +1136,12 @@ fn about_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Actio
                 }
             });
         });
+        card(&mut c[1], icons::MOVE, "Desktop window", |ui| {
+            let r = ui
+                .checkbox(&mut s.window.with_steamvr, "Open it when SteamVR starts")
+                .on_hover_text("RSPlayspace's window on your desktop, with these same pages. You can close it: RSPlayspace keeps running with SteamVR. Start RSPlayspace again to bring it back.");
+            track(ui, "Desktop window", r);
+        });
         card(&mut c[1], icons::NOTES, "What's new", |ui| {
             match update::NOTES.filter(|n| !n.trim().is_empty()) {
                 Some(notes) => notes_ui(ui, notes),

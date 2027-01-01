@@ -168,8 +168,8 @@ pub fn run(mut ses: Session, shared: &Shared, ctl: &Control) -> Result<()> {
 }
 
 fn serve(ses: &mut Session, shared: &Shared, ctl: &Control) -> Result<()> {
-    // Started by SteamVR (no window): connect straight away.
-    let mut connect = !shared.window_open();
+    // Started by SteamVR: connect straight away.
+    let mut connect = !shared.stays_without_steamvr();
     let (mut gone_first, mut not_before) = (false, Duration::ZERO);
     let mut told = false;
     loop {
@@ -186,9 +186,9 @@ fn serve(ses: &mut Session, shared: &Shared, ctl: &Control) -> Result<()> {
         connect = false;
         match crate::vr::run(ses, shared, ctl) {
             Ok(End::Leave) => return Ok(()),
-            Ok(End::SteamVrQuit) if !shared.window_open() => return Ok(()),
+            Ok(End::SteamVrQuit) if !shared.stays_without_steamvr() => return Ok(()),
             Ok(End::SteamVrQuit) => (gone_first, not_before, told) = (true, Duration::ZERO, false),
-            Err(e) if !shared.window_open() => return Err(e),
+            Err(e) if !shared.stays_without_steamvr() => return Err(e),
             Err(e) => {
                 warn!("SteamVR: {e:#}; trying again");
                 (gone_first, not_before) = (false, Duration::from_secs(5));
@@ -236,6 +236,16 @@ mod tests {
         assert_eq!((n, looks.get()), (Next::Leave, 1));
         assert_eq!(Settings::load(&ses.path).turn.snap_deg, 90.0);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_a_window_you_opened_outlives_steamvr() {
+        let sh = Shared::default();
+        assert!(!sh.stays_without_steamvr(), "no window");
+        sh.set_window_open(true);
+        assert!(sh.stays_without_steamvr(), "opened by hand");
+        sh.set_with_steamvr(true);
+        assert!(!sh.stays_without_steamvr(), "opened with SteamVR");
     }
 
     #[test]
