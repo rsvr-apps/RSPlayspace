@@ -1650,7 +1650,19 @@ mod tests {
             // Help works in every build.
             assert_eq!(r.click("Report a problem"), vec![Action::ReportProblem]);
             assert_eq!(r.click("Open logs"), vec![Action::OpenLogs]);
+            assert!(r.s.window.with_steamvr, "opens with SteamVR by default");
+            r.click("Desktop window");
+            assert!(!r.s.window.with_steamvr);
             if update::NOTES.is_none() {
+                // Below the fold: scroll down to it.
+                let over = hit_rect(&r.ctx, "Desktop window").unwrap().center();
+                r.frame(vec![
+                    egui::Event::PointerMoved(over),
+                    egui::Event::Scroll(egui::vec2(0.0, -400.0)),
+                ]);
+                for _ in 0..30 {
+                    r.frame(vec![]);
+                }
                 assert_eq!(
                     r.click("All releases"),
                     vec![Action::OpenReleasePage(update::RELEASES_URL.into())]
