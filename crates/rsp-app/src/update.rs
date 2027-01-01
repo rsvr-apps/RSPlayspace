@@ -477,32 +477,48 @@ pub fn cleanup_at(exe: &std::path::Path) {
     }
 }
 
+/// Open the desktop window at start, whoever started us.
+pub const WINDOW_ARG: &str = "--window";
+
 /// Start the (new) exe with this process's arguments plus
 /// `--after-update <pid>`, so it waits for us to exit before starting
 /// (two copies would fight over the playspace, and the single-instance
-/// lock would turn the new one away).
-pub fn spawn_updated() -> anyhow::Result<()> {
+/// lock would turn the new one away). `window`: the desktop window is
+/// open, so the new copy opens it again.
+pub fn spawn_updated(window: bool) -> anyhow::Result<()> {
     let exe = current_exe()?;
     std::process::Command::new(exe)
-        .args(restart_args(std::env::args().skip(1), std::process::id()))
+        .args(restart_args(
+            std::env::args().skip(1),
+            std::process::id(),
+            window,
+        ))
         .spawn()?;
     Ok(())
 }
 
 /// The arguments the restarted copy gets: ours, minus any earlier
-/// `--after-update <pid>`, plus `--after-update <our pid>`.
-pub fn restart_args(args: impl IntoIterator<Item = String>, pid: u32) -> Vec<String> {
+/// `--after-update <pid>` and `--window`, plus `--after-update <our pid>`
+/// and `--window` if it's open now.
+pub fn restart_args(
+    args: impl IntoIterator<Item = String>,
+    pid: u32,
+    window: bool,
+) -> Vec<String> {
     let mut out = Vec::new();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         if a == "--after-update" {
             it.next();
-        } else {
+        } else if a != WINDOW_ARG {
             out.push(a);
         }
     }
     out.push("--after-update".into());
     out.push(pid.to_string());
+    if window {
+        out.push(WINDOW_ARG.into());
+    }
     out
 }
 
@@ -1435,7 +1451,7 @@ mod tests {
     #[test]
     fn restart_args_carry_ours_and_replace_the_wait_pid() {
         let args = ["--x", "--after-update", "111", "--y"].map(String::from);
-        let out = restart_args(args, 222);
+        let out = restart_args(args, 222, false);
         assert_eq!(
             out,
             ["--x", "--y", "--after-update", "222"].map(String::from)
@@ -1443,8 +1459,13 @@ mod tests {
         assert_eq!(after_update_pid(&out), Some(222));
         // SteamVR starts us with no arguments.
         assert_eq!(
-            restart_args(Vec::new(), 7),
+            restart_args(vec!["--window".into()], 7, false),
             ["--after-update", "7"].map(String::from)
+        );
+        // The window comes back if it's open now.
+        assert_eq!(
+            restart_args(Vec::new(), 7, true),
+            ["--after-update", "7", "--window"].map(String::from)
         );
         assert_eq!(after_update_pid(&[]), None);
         assert_eq!(after_update_pid(&["--after-update".into()]), None);

@@ -10,9 +10,10 @@ version = 2
 yanked = "deny"
 ignore = [
     # webbrowser < 1.0: BROWSER env-var argument injection in its Unix
-    # backend only. RSPlayspace is Windows-only, and egui-winit 0.26 pins
-    # ^0.8. Drop this when egui is upgraded.
-    { id = "RUSTSEC-2026-0257", reason = "Unix-only code path; RSPlayspace ships on Windows; pinned by egui-winit 0.26" },
+    # backend only. Only egui-winit 0.26 (pinned ^0.8) pulls it in, to open
+    # hyperlinks egui draws; RSPlayspace draws none (its own buttons go
+    # through the updater). Drop this when egui is upgraded.
+    { id = "RUSTSEC-2026-0257", reason = "Unix-only code path, only reached by egui hyperlinks, which the app never draws; pinned by egui-winit 0.26" },
 ]
 
 [licenses]

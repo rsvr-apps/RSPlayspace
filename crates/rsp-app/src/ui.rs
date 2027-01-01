@@ -372,6 +372,12 @@ pub struct View<'a> {
     /// starts it (None = not installed in SteamVR).
     pub ovras_settings: bool,
     pub ovras_autolaunch: Option<bool>,
+    /// Connected to SteamVR. Without it (desktop window only) settings
+    /// work, moving the playspace doesn't.
+    pub steamvr: bool,
+    /// The SteamVR dashboard is open. The desktop window shows this page
+    /// with it closed too.
+    pub dashboard_open: bool,
 }
 
 impl Page {
@@ -575,13 +581,13 @@ impl Page {
                     let r = ui.add(egui::TextEdit::singleline(&mut self.profile_name).hint_text("Name").desired_width(200.0));
                     track(ui, "Name", r);
                     let ok = !self.profile_name.trim().is_empty();
-                    let r = ui.add_enabled(ok, egui::Button::new("Save"));
+                    let r = ui.add_enabled(ok && v.steamvr, egui::Button::new("Save"));
                     if track(ui, "Save", r).clicked() {
                         out.push(Action::SaveProfile(self.profile_name.trim().to_string()));
                         self.profile_name.clear();
                     }
                 });
-                if !v.offset.is_tilted() {
+                if v.steamvr && !v.offset.is_tilted() {
                     note(ui, &format!("Now: {}", describe(&v.offset)));
                 }
                 ui.add_space(4.0);
@@ -599,7 +605,7 @@ impl Page {
                             if track(ui, format!("Delete {i}"), r).clicked() {
                                 out.push(Action::DeleteProfile(i));
                             }
-                            let r = ui.button("Load");
+                            let r = ui.add_enabled(v.steamvr, egui::Button::new("Load"));
                             if track(ui, format!("Load {i}"), r).clicked() {
                                 out.push(Action::LoadProfile(i));
                             }
@@ -659,6 +665,9 @@ fn header(ui: &mut egui::Ui, v: &View) {
 
 fn status_line(v: &View) -> (Color32, String) {
     let st = v.status;
+    if !v.steamvr {
+        return (FG_MUTED, "SteamVR isn't running: changes are saved for when it starts".into());
+    }
     if st.room_setup {
         return (FG_MUTED, "Room setup is running: paused".into());
     }
@@ -672,12 +681,14 @@ fn status_line(v: &View) -> (Color32, String) {
         return (FG_MUTED, "Waiting for SteamVR's room setup…".into());
     }
     if v.offset.is_tilted() {
-        return (
-            ACCENT,
-            "Lying down: level while the dashboard is open".into(),
-        );
+        let text = if v.dashboard_open {
+            "Lying down: level while the dashboard is open"
+        } else {
+            "Lying down"
+        };
+        return (ACCENT, text.into());
     }
-    if v.preview_only && !v.offset.is_zero() {
+    if v.preview_only && v.dashboard_open && !v.offset.is_zero() {
         return (ACCENT, "Offset paused while the dashboard is open".into());
     }
     match st.grabbing {
@@ -743,12 +754,13 @@ fn move_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Action
             });
             ui.checkbox(&mut s.grab.show_bounds, "Show the chaperone while moving");
             note(ui, "B on Index · Y / B on Touch · menu on Vive · Y / d-pad up on Steam Frame");
-            if ui.button("Controller bindings").on_hover_text("SteamVR's bindings screen for RSPlayspace: change which buttons grab, turn and reset").clicked() {
+            if ui.add_enabled(v.steamvr, egui::Button::new("Controller bindings")).on_hover_text("SteamVR's bindings screen for RSPlayspace: change which buttons grab, turn and reset").clicked() {
                 out.push(Action::OpenBindings);
             }
         });
         // Where you are is in the header; this card changes it.
         card(&mut c[1], icons::MOVE, "Offset", |ui| {
+            ui.set_enabled(v.steamvr);
             let mut o = v.offset;
             let mut changed = false;
             // Shown as where *you* went: right, up and forward are positive.
@@ -782,7 +794,7 @@ fn move_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Action
                 out.push(Action::SetOffset(o));
             }
             if v.preview_only {
-                note(ui, "Paused while this dashboard is open, back when you close it. The Steam Frame keeps its own room setup and puts it back if an app changes it, so your offset is shown on top of it instead. SteamVR places the dashboard from that room setup, so with the offset showing it would open out of reach.");
+                note(ui, "Paused while the SteamVR dashboard is open, back when you close it. The Steam Frame keeps its own room setup and puts it back if an app changes it, so your offset is shown on top of it instead. SteamVR places the dashboard from that room setup, so with the offset showing it would open out of reach.");
             }
         });
         card(&mut c[0], icons::FLOOR, "Height buttons", |ui| {
@@ -820,6 +832,7 @@ fn move_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Action
         });
         card(&mut c[1], icons::TURN, "Lying down", |ui| {
             ui.horizontal(|ui| {
+                ui.set_enabled(v.steamvr);
                 let on = v.offset.is_tilted();
                 let r = ui.button(if on { "Tilt again" } else { "Tilt to my head" });
                 if track(ui, "Lie down", r).clicked() {
@@ -841,7 +854,7 @@ fn move_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Action
                 choice(ui, &mut s.recenter.offsets, &[(OnRecenter::Auto, "Automatic"), (OnRecenter::Keep, "Keep offset"), (OnRecenter::Reset, "Reset offset")]);
             });
             let auto = if v.self_recentering { "keeps" } else { "resets" };
-            let hs = if v.headset.is_empty() { "this headset" } else { v.headset };
+            let hs = if v.headset.is_empty() { "other headsets" } else { v.headset };
             note(ui, &format!("Automatic {auto} it on {hs}. Headsets that recenter by themselves, like the Steam Frame, keep it."));
         });
     });
@@ -859,6 +872,7 @@ fn turn_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Action
             note(ui, "Snap and smooth turn have no default buttons: bind them in SteamVR › Controller bindings › RSPlayspace.");
         });
         card(&mut c[1], icons::TURN, "Turn by hand", |ui| {
+            ui.set_enabled(v.steamvr);
             let mut o = v.offset;
             let mut deg = wrap(o.yaw).to_degrees();
             let mut changed = false;
@@ -881,7 +895,7 @@ fn turn_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Action
                 out.push(Action::SetOffset(o));
             }
         });
-        if v.wireless {
+        if v.wireless || !v.steamvr {
             return;
         }
         card(&mut c[1], icons::CABLE, "Cable", |ui| {
@@ -899,6 +913,7 @@ fn turn_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Action
 fn floor_page(ui: &mut egui::Ui, s: &mut Settings, v: &View, out: &mut Vec<Action>) {
     ui.columns(2, |c| {
         card(&mut c[0], icons::FLOOR, "Fix floor", |ui| {
+            ui.set_enabled(v.steamvr);
             ui.label(body_muted("Put one controller on the floor and hold the other up, then press Fix floor. Keep them still for a moment."));
             ui.add_space(2.0);
             ui.horizontal(|ui| {
@@ -1418,6 +1433,8 @@ mod tests {
                 sync: "Not connected",
                 ovras_settings: true,
                 ovras_autolaunch: Some(true),
+                steamvr: true,
+                dashboard_open: true,
             };
             let _ = ctx.run(Default::default(), |c| {
                 page.show(c, &mut s, &v);
@@ -1440,6 +1457,7 @@ mod tests {
             status: Status,
             update: update::State,
             ovras_autolaunch: Option<bool>,
+            steamvr: bool,
             t: f64,
         }
 
@@ -1457,6 +1475,7 @@ mod tests {
                     status: Status::default(),
                     update: update::State::default(),
                     ovras_autolaunch: Some(true),
+                    steamvr: true,
                     t: 0.0,
                 };
                 r.frame(vec![]);
@@ -1484,6 +1503,8 @@ mod tests {
                     sync: "Not connected",
                     ovras_settings: true,
                     ovras_autolaunch: self.ovras_autolaunch,
+                    steamvr: self.steamvr,
+                    dashboard_open: self.steamvr,
                 };
                 let (page, s) = (&mut self.page, &mut self.s);
                 let mut out = Vec::new();
@@ -1508,6 +1529,24 @@ mod tests {
                 out.extend(self.frame(vec![]));
                 out
             }
+        }
+
+        /// The desktop window before SteamVR runs: settings work, moving
+        /// the playspace (which needs SteamVR) doesn't.
+        #[test]
+        fn without_steamvr_settings_work_and_moves_dont() {
+            let mut r = Rig::new();
+            r.steamvr = false;
+            r.click("Left hand");
+            assert!(!r.s.grab.left);
+            assert_eq!(r.click("Lie down"), []);
+            r.s.offsets.profiles.push(rsp_core::settings::Profile {
+                name: "desk".into(),
+                offset: Offset::ZERO,
+            });
+            r.click("Profiles");
+            assert_eq!(r.click("Load 0"), []);
+            assert_eq!(r.click("Delete 0"), [Action::DeleteProfile(0)]);
         }
 
         #[test]

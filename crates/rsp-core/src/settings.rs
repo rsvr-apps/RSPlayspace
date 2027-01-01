@@ -469,6 +469,24 @@ impl Settings {
         }
     }
 
+    /// Take over what changed between `before` and `after`, and leave the
+    /// rest alone: `self` may have changed meanwhile (somewhere else).
+    pub fn merge(&mut self, before: &Settings, after: &Settings) {
+        if self == before {
+            *self = after.clone();
+            return;
+        }
+        let v = |s: &Settings| toml::Value::try_from(s);
+        let (Ok(mut mine), Ok(before), Ok(new)) = (v(self), v(before), v(after)) else {
+            return;
+        };
+        merge_value(&mut mine, &before, &new);
+        match mine.try_into() {
+            Ok(s) => *self = s,
+            Err(e) => tracing::warn!("merging settings: {e}"),
+        }
+    }
+
     /// Write atomically (temp file + rename).
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(d) = path.parent() {
@@ -482,8 +500,52 @@ impl Settings {
     }
 }
 
+/// Tables key by key; anything else (lists too) as one value.
+fn merge_value(mine: &mut toml::Value, before: &toml::Value, after: &toml::Value) {
+    use toml::Value::Table;
+    if before == after {
+        return;
+    }
+    let (Table(m), Table(b), Table(a)) = (&mut *mine, before, after) else {
+        *mine = after.clone();
+        return;
+    };
+    for k in b.keys().filter(|k| !a.contains_key(*k)) {
+        m.remove(k);
+    }
+    for (k, new) in a {
+        match (m.get_mut(k), b.get(k)) {
+            (Some(m), Some(old)) => merge_value(m, old, new),
+            // Removed here, unchanged there: stays removed.
+            (None, Some(old)) if old == new => {}
+            _ => {
+                m.insert(k.clone(), new.clone());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn merging_takes_only_what_changed() {
+        let before = Settings::default();
+        let mut after = before.clone();
+        after.grab.speed = 4.0;
+        after.floor.last_fix = Some(0.1);
+        let mut live = before.clone();
+        live.grab.left = false;
+        live.turn.snap_deg = 15.0;
+        live.merge(&before, &after);
+        assert_eq!((live.grab.speed, live.grab.left), (4.0, false));
+        assert_eq!((live.turn.snap_deg, live.floor.last_fix), (15.0, Some(0.1)));
+        // And an option set back to nothing.
+        let mut undone = after.clone();
+        undone.floor.last_fix = None;
+        live.merge(&after, &undone);
+        assert_eq!((live.floor.last_fix, live.grab.left), (None, false));
+    }
+
     /// Owner: an offset made with the Index was put back on the Steam
     /// Frame (another room) and started them 2.4 m in the air.
     #[test]

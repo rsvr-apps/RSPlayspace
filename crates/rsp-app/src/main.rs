@@ -1,6 +1,9 @@
 //! RSPlayspace: move, turn and level your SteamVR playspace.
 //!
 //! - no flags: run with SteamVR (it's an overlay app; SteamVR starts it).
+//!   Started by hand it also opens its desktop window, or the running
+//!   copy's.
+//! - `--window`: open the desktop window, whoever starts it.
 //! - `--screenshot <dir>`: render every dashboard tab to 1920 × 1080 PNGs
 //!   (store pictures, UI checks), no headset.
 //! - `--after-update <pid>`: started by the updater; waits for the old
@@ -9,7 +12,12 @@
 // A GUI app: never opens a console window.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod control;
+mod desktop;
 mod gpu;
+mod procs;
+mod session;
+mod shared;
 mod steady;
 mod sysfonts;
 mod ui;
@@ -19,6 +27,7 @@ mod vr;
 use anyhow::{Context, Result};
 use rsp_core::settings::Settings;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -29,16 +38,24 @@ fn main() {
     if let Some(pid) = after_update {
         update::wait_for_previous(pid);
     }
-    init_logging();
     let r = match args.first().map(String::as_str) {
-        Some("--screenshot") => screenshots(Path::new(
-            args.get(1).map(String::as_str).unwrap_or("screenshots"),
-        )),
+        Some("--screenshot") => {
+            init_logging(false);
+            screenshots(Path::new(
+                args.get(1).map(String::as_str).unwrap_or("screenshots"),
+            ))
+        }
         Some("--version") => {
             println!("{}", update::version_line());
             Ok(())
         }
-        _ => run_vr(after_update.is_some()),
+        // SteamVR starts us without a window, and so do old versions'
+        // updaters. You starting it means you want to see something.
+        _ => {
+            let window = args.iter().any(|a| a == update::WINDOW_ARG)
+                || (after_update.is_none() && !procs::started_by_steamvr());
+            run_app(after_update.is_some(), window)
+        }
     };
     if let Err(e) = r {
         tracing::error!("{e:#}");
@@ -46,7 +63,7 @@ fn main() {
     }
 }
 
-fn run_vr(after_update: bool) -> Result<()> {
+fn run_app(after_update: bool, window: bool) -> Result<()> {
     // After an update the old copy may still be letting go of the lock
     // (it waited up to 15 s already): keep trying a little longer.
     let mut tries = if after_update { 40 } else { 1 };
@@ -57,12 +74,16 @@ fn run_vr(after_update: bool) -> Result<()> {
                 tries -= 1;
                 std::thread::sleep(std::time::Duration::from_millis(250));
             }
+            // No log: the file is the running copy's.
             None => {
-                tracing::info!("already running");
+                if window {
+                    control::show_running_window();
+                }
                 return Ok(());
             }
         }
     };
+    init_logging(true);
     // The exe an update replaced (it couldn't be deleted while running).
     update::cleanup_after_update();
     let path = Settings::path();
@@ -94,7 +115,40 @@ fn run_vr(after_update: bool) -> Result<()> {
             tracing::warn!("saving settings: {e:#}");
         }
     }
-    vr::run(&path, s, note, updated)
+    let mut updater = update::Updater::new(update::Mode::of_this_build());
+    updater.state.updated = updated;
+    let ses = session::Session {
+        path,
+        s,
+        note,
+        updater,
+    };
+    let (shared, ctl) = (
+        Arc::new(shared::Shared::default()),
+        Arc::new(control::Control::default()),
+    );
+    shared.set_window_open(window);
+    // Later launches by hand open this copy's window.
+    #[cfg(windows)]
+    let signal = control::ShowSignal::create(control::SHOW_EVENT);
+    #[cfg(not(windows))]
+    let signal = control::ShowSignal::create(&control::socket_path());
+    if let Some(s) = signal {
+        s.forward_to(ctl.clone());
+    }
+    // The window needs the main thread; SteamVR gets its own.
+    let (sh, c) = (shared.clone(), ctl.clone());
+    let steamvr = std::thread::Builder::new()
+        .name("steamvr".into())
+        .spawn(move || session::run(ses, &sh, &c))
+        .context("starting the SteamVR thread")?;
+    let window = desktop::run(shared, ctl.clone(), window);
+    ctl.leave();
+    let r = steamvr
+        .join()
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("the SteamVR thread crashed")));
+    tracing::info!("clean exit");
+    r.and(window)
 }
 
 /// At start: bring older update settings to the plug & play defaults
@@ -133,12 +187,18 @@ pub fn import_ovras(s: &mut Settings) -> Option<rsp_core::migrate::Report> {
 }
 
 /// Log to `%APPDATA%\RSPlayspace\rsplayspace.log` (Linux:
-/// `~/.config/RSPlayspace/`; fresh each run) and stderr. `RUST_LOG` overrides the level.
-fn init_logging() {
+/// `~/.config/RSPlayspace/`; fresh each run) and stderr. `RUST_LOG` overrides
+/// the level. `to_file`: only for the one copy that runs; starting a second
+/// one used to empty the first one's log.
+fn init_logging(to_file: bool) {
     use tracing_subscriber::{fmt, prelude::*, EnvFilter};
-    let dir = Settings::dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let file = std::fs::File::create(dir.join("rsplayspace.log")).ok();
+    let file = to_file
+        .then(|| {
+            let dir = Settings::dir();
+            let _ = std::fs::create_dir_all(&dir);
+            std::fs::File::create(dir.join("rsplayspace.log")).ok()
+        })
+        .flatten();
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
             // During the beta, rsp_core at debug: room-setup checks, grabs
@@ -182,10 +242,7 @@ fn single_instance() -> Option<windows::Win32::Foundation::HANDLE> {
 /// by the kernel when we exit, however we exit.
 #[cfg(not(windows))]
 fn single_instance() -> Option<std::fs::File> {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute() && p.is_dir())
-        .unwrap_or_else(Settings::dir);
+    let dir = control::runtime_dir();
     let _ = std::fs::create_dir_all(&dir);
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -312,6 +369,8 @@ fn screenshots(dir: &Path) -> Result<()> {
             sync: "Synced with your PC just now",
             ovras_settings: true,
             ovras_autolaunch: Some(false),
+            steamvr: true,
+            dashboard_open: true,
         };
         // Twice: egui lays out on the first frame.
         for _ in 0..2 {
@@ -319,18 +378,39 @@ fn screenshots(dir: &Path) -> Result<()> {
                 page.show(ctx, &mut s, &view);
             });
         }
-        let rgba = panel.read_rgba(&g);
         let path = dir.join(format!("{name}.png"));
-        let f =
-            std::fs::File::create(&path).with_context(|| format!("creating {}", path.display()))?;
-        let mut enc = png::Encoder::new(std::io::BufWriter::new(f), panel.size[0], panel.size[1]);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.write_header()?.write_image_data(&rgba)?;
+        write_png(&path, &panel, &g)?;
+        written.push(path);
+    }
+    // The desktop window before SteamVR runs, at its first size.
+    {
+        let mut panel = gpu::Panel::new(&g, [1650, 1020], 1.5, false)?;
+        let mut page = ui::Page::on(ui::Tab::Move);
+        let snap = shared::Snap {
+            update: up_to_date.clone(),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            panel.render(&g, egui::RawInput::default(), |ctx| {
+                page.show(ctx, &mut s, &snap.view());
+            });
+        }
+        let path = dir.join("desktop-window.png");
+        write_png(&path, &panel, &g)?;
         written.push(path);
     }
     for p in written {
         println!("{}", p.display());
     }
+    Ok(())
+}
+
+fn write_png(path: &Path, panel: &gpu::Panel, g: &gpu::Gpu) -> Result<()> {
+    let rgba = panel.read_rgba(g);
+    let f = std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), panel.size[0], panel.size[1]);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()?.write_image_data(&rgba)?;
     Ok(())
 }

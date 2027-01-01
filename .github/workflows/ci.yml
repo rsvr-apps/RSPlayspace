@@ -45,9 +45,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      # No -dev packages needed: there's no windowing library in the tree
-      # (wgpu loads Vulkan at run time, ash/libloading), and ring builds
-      # with the runner's gcc.
+      # winit loads X11 / Wayland / xkbcommon at run time (dlopen) and wgpu
+      # loads Vulkan the same way, so no -dev packages are needed.
       - name: Build
         run: cargo build --workspace --all-targets --locked
       # Nothing here needs a GPU or SteamVR: the engine is tested against a

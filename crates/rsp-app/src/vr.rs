@@ -1,9 +1,12 @@
 //! The VR loop: one engine tick per compositor frame, plus our tab in
 //! the SteamVR dashboard (drawn only while it's open and changing).
 
+use crate::control::Control;
 use crate::gpu::{Gpu, Panel};
+use crate::session::{common, Done, End, Session};
+use crate::shared::{Shared, Snap};
 use crate::ui::{Action, Page, View};
-use crate::update::{self, Updater};
+use crate::update;
 use anyhow::{Context, Result};
 use glam::Affine3A;
 use rsp_core::boundary::{self, Key};
@@ -372,13 +375,19 @@ fn wireless(identity: &str) -> bool {
     .any(|w| identity.contains(w))
 }
 
-/// `updated`: this run is the first of a new version (said once).
-pub fn run(
-    settings_path: &Path,
-    mut s: Settings,
-    note: Option<String>,
-    updated: Option<String>,
-) -> Result<()> {
+/// Serve SteamVR until it quits, or the process leaves.
+pub fn run(ses: &mut Session, shared: &Shared, ctl: &Control) -> Result<End> {
+    // Update checks run on their own thread; the loop only looks at what
+    // they found, a few times a second. A newer version is installed in
+    // the background (unless turned off) but never restarts us: that
+    // would drop the offset for a moment. It starts next time, or on
+    // Restart now.
+    let Session {
+        path: settings_path,
+        s,
+        note,
+        updater,
+    } = ses;
     let vr = OpenVr::init().context("starting OpenVR")?;
     let system = vr.system().context("IVRSystem")?;
     let overlay = vr.overlay().context("IVROverlay")?;
@@ -470,7 +479,7 @@ pub fn run(
     );
     let mut sync_at = Instant::now();
     let mut sync_line = String::new();
-    if let Some(n) = note {
+    if let Some(n) = note.take() {
         engine.status.note = n;
     }
     let ovras_settings = rsp_core::migrate::ovras_ini().is_some();
@@ -496,17 +505,14 @@ pub fn run(
     let mut grab_diag = (0, false, false, false, false, false);
     // Laser wobble must not turn clicks into drags.
     let mut steady = crate::steady::Steady::default();
-    // Update checks run on their own thread; the loop only looks at what
-    // they found, a few times a second. A newer version is installed in
-    // the background (unless turned off) but never restarts us: that
-    // would drop the offset for a moment. It starts next time, or on
-    // Restart now.
-    let mut updater = Updater::new(update::Mode::of_this_build());
-    updater.state.updated = updated;
     let mut updater_at = Instant::now();
     let mut restart = false;
+    let mut publish_at = Instant::now();
 
-    loop {
+    let end = loop {
+        if ctl.should_quit() {
+            break End::Leave;
+        }
         if !icon_ok && icon_tries < 30 && icon_at <= Instant::now() {
             icon_tries += 1;
             match overlay.set_from_file(thumb, &icon_path) {
@@ -533,7 +539,11 @@ pub fn run(
         }
         // Streaming from a PC: paused anyway (the PC's copy is in charge),
         // so the same slow tick: the Frame's battery runs the stream.
-        if is_standby(level) || stream.on {
+        // With the desktop window open, quick enough to follow it.
+        let slow = is_standby(level) || stream.on;
+        if slow && shared.window_open() {
+            std::thread::sleep(WINDOW_TICK);
+        } else if slow {
             std::thread::sleep(STANDBY_TICK);
         } else {
             wait_for_frame(&system, &mut last_frame);
@@ -542,7 +552,7 @@ pub fn run(
         let ev = system.poll_events();
         if ev.quit {
             info!("SteamVR is closing");
-            break;
+            break End::SteamVrQuit;
         }
         if let Some(open) = ev.dashboard {
             dashboard_open = open;
@@ -633,7 +643,7 @@ pub fn run(
             wireless: wireless(&identity),
         };
         let before = (engine.offset, engine.status.clone());
-        engine.tick(&steam, &mut s, &frame);
+        engine.tick(&steam, s, &frame);
         for (i, h) in [Hand::Left, Hand::Right].into_iter().enumerate() {
             if engine.status.buzz[i] {
                 input.haptic(act.haptic, h, 0.05, 0.7);
@@ -656,7 +666,7 @@ pub fn run(
             });
             // Takes the peer's changes into `s` (the engine reads it live)
             // and notices ours.
-            if sync.hub().exchange(&mut s) {
+            if sync.hub().exchange(s) {
                 dirty_ui = true;
             }
             let line = sync.status_line();
@@ -669,6 +679,11 @@ pub fn run(
             updater_at = Instant::now();
             dirty_ui |= updater.tick(&s.updates);
         }
+
+        // ── Changes and buttons from the desktop window.
+        let (edited, from_window) = shared.take(s);
+        dirty_ui |= edited;
+        let mut acts: Vec<(Action, bool)> = from_window.into_iter().map(|a| (a, true)).collect();
 
         // ── Dashboard tab: input, then draw if anything changed.
         for e in overlay.mouse_events(dash, pts.y) {
@@ -705,9 +720,12 @@ pub fn run(
                 sync: &sync_line,
                 ovras_settings,
                 ovras_autolaunch,
+                steamvr: true,
+                dashboard_open,
             };
-            let mut acts = Vec::new();
-            let repaint = panel.render(&gpu, raw_in, |ctx| acts = page.show(ctx, &mut s, &view));
+            let mut pressed = Vec::new();
+            let repaint = panel.render(&gpu, raw_in, |ctx| pressed = page.show(ctx, s, &view));
+            acts.extend(pressed.into_iter().map(|a| (a, false)));
             // SAFETY: the resource and queue belong to `panel`, alive here.
             #[cfg(windows)]
             unsafe {
@@ -727,47 +745,58 @@ pub fn run(
                 }
             }
             next_ui = repaint.map(|d| Instant::now() + d.max(Duration::from_millis(16)));
-            dirty_ui = !acts.is_empty();
-            for act in acts {
-                match act {
-                    Action::StopOvrasAutolaunch => match vr.set_app_autolaunch(OVRAS_KEY, false) {
+            dirty_ui = false;
+        } else if !shown {
+            pending_ui.clear();
+            dirty_ui = true;
+        }
+
+        // ── Buttons, from either.
+        let acted = !acts.is_empty();
+        dirty_ui |= acted;
+        for (act, on_desktop) in acts {
+            match common(act, s, updater, shared) {
+                Done::Yes => {}
+                Done::Note(n) => engine.status.note = n,
+                Done::Restart => restart = true,
+                Done::NotMine(Action::StopOvrasAutolaunch) => {
+                    match vr.set_app_autolaunch(OVRAS_KEY, false) {
                         Ok(()) => {
                             info!("OpenVR Advanced Settings no longer starts with SteamVR");
                             ovras_autolaunch = vr.app_autolaunch(OVRAS_KEY);
                         }
                         Err(e) => warn!("turning off OpenVR Advanced Settings' auto-launch: {e}"),
-                    },
-                    Action::OpenBindings => {
-                        if !input.open_binding_ui(APP_KEY, false) {
-                            warn!("SteamVR didn't open the bindings screen");
-                        }
                     }
-                    Action::ImportOvras => {
-                        if let Some(r) = crate::import_ovras(&mut s) {
-                            engine.status.note =
-                                format!("Imported again ({} new saved offsets)", r.profiles);
-                        }
-                    }
-                    Action::CheckUpdates => updater.check_now(),
-                    Action::InstallUpdate => updater.install(&s.updates),
-                    // The new copy waits for this one to exit (see main).
-                    Action::RestartForUpdate => match update::spawn_updated() {
-                        Ok(()) => restart = true,
-                        Err(e) => warn!("restarting on the new version: {e:#}"),
-                    },
-                    Action::OpenReleasePage(url) => {
-                        if !update::open_release_page(&url) {
-                            warn!("not a release page: {url}");
-                        }
-                    }
-                    Action::ReportProblem => update::open_issues(),
-                    Action::OpenLogs => update::open_logs_folder(),
-                    act => handle(act, &mut engine, &steam, &mut s),
                 }
+                // Where you pressed it: on the desktop, or in the headset.
+                Done::NotMine(Action::OpenBindings) => {
+                    if !input.open_binding_ui(APP_KEY, on_desktop) {
+                        warn!("SteamVR didn't open the bindings screen");
+                    }
+                }
+                Done::NotMine(act) => handle(act, &mut engine, &steam, s),
             }
-        } else if !shown {
-            pending_ui.clear();
-            dirty_ui = true;
+        }
+
+        // ── What the desktop window shows.
+        if shared.window_open() && (acted || Instant::now() >= publish_at) {
+            publish_at = Instant::now() + Duration::from_millis(50);
+            shared.publish(Snap {
+                settings: s.clone(),
+                status: engine.status.clone(),
+                offset: engine.offset,
+                measuring_floor: engine.measuring_floor(),
+                headset: identity.clone(),
+                self_recentering: frame.self_recentering,
+                wireless: frame.wireless,
+                preview_only: engine.preview_only(),
+                update: updater.state.clone(),
+                sync: sync_line.clone(),
+                ovras_settings,
+                ovras_autolaunch,
+                steamvr: true,
+                dashboard_open,
+            });
         }
 
         // ── The cable twist, every few seconds while it changes.
@@ -779,7 +808,7 @@ pub fn run(
         }
 
         // ── Save settings a second after the last change.
-        if s != saved {
+        if *s != saved {
             save_at.get_or_insert(Instant::now() + Duration::from_secs(1));
             if save_at.is_some_and(|t| Instant::now() >= t) && engine.status.grabbing.is_none() {
                 if let Err(e) = s.save(settings_path) {
@@ -791,9 +820,9 @@ pub fn run(
         }
         if restart {
             info!("restarting on the new version");
-            break;
+            break End::Leave;
         }
-    }
+    };
 
     engine.shutdown(&steam);
     if engine.twist.total != twist_saved.0 {
@@ -804,12 +833,12 @@ pub fn run(
         store.0.remove_section(pause::SECTION);
     }
     s.offsets.room = engine.room();
-    if s != saved {
+    if *s != saved {
         let _ = s.save(settings_path);
     }
     let _ = overlay.destroy(dash);
-    info!("clean exit");
-    Ok(())
+    info!("SteamVR session over");
+    Ok(end)
 }
 
 /// One write of the paused-offset feed. The floats go before the flag,
@@ -860,13 +889,9 @@ fn handle(act: Action, engine: &mut Engine, steam: &Steam, s: &mut Settings) {
                 engine.load_offset(p.offset);
             }
         }
-        Action::DeleteProfile(i) => {
-            if i < s.offsets.profiles.len() {
-                s.offsets.profiles.remove(i);
-            }
-        }
-        // Handled in the loop (they need OpenVR / the settings file).
-        Action::ImportOvras
+        // Handled before this (they need OpenVR, or no SteamVR at all).
+        Action::DeleteProfile(_)
+        | Action::ImportOvras
         | Action::StopOvrasAutolaunch
         | Action::OpenBindings
         | Action::CheckUpdates
@@ -880,6 +905,8 @@ fn handle(act: Action, engine: &mut Engine, steam: &Steam, s: &mut Settings) {
 
 /// Tick interval while the headset is in standby.
 const STANDBY_TICK: Duration = Duration::from_millis(250);
+/// The same with the desktop window open.
+const WINDOW_TICK: Duration = Duration::from_millis(33);
 
 /// Nobody is using the headset: standby (3) or idle timed out (4).
 fn is_standby(level: i32) -> bool {

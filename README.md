@@ -54,6 +54,11 @@ Free · Windows · SteamVR · MIT OR Apache-2.0
 - RSPlayspace keeps your offset through that
 - Runs on the Frame itself too, and keeps its settings in sync with your PC's copy
 
+**On your desktop**
+
+- The same settings in a normal window: start RSPlayspace yourself to open it
+- Works before SteamVR runs, and with the headset off your head
+
 **Boundary**
 
 - A warning near the walls: shows the boundary and buzzes the controller
@@ -183,6 +188,25 @@ See [docs/DESIGN.md](docs/DESIGN.md) for details and
 [docs/UPSTREAM_ISSUES.md](docs/UPSTREAM_ISSUES.md) for the OpenVR Advanced
 Settings issues this design learns from.
 
+## The desktop window
+
+![RSPlayspace's window on the desktop, before SteamVR runs](docs/store/desktop-window.png)
+
+Start RSPlayspace yourself (double-click it) and its settings open in a
+window on your desktop: the same pages as in the SteamVR dashboard.
+
+- **Without SteamVR** you can change every setting; they are saved and used
+  when SteamVR starts. Moving the playspace, fixing the floor and loading a
+  saved offset need SteamVR and are greyed out. Opening the window never
+  starts SteamVR.
+- **With SteamVR running** everything works from the desktop too, and both
+  places show the same thing. Starting RSPlayspace again brings the window
+  back.
+- **Closing the window** leaves RSPlayspace running as long as SteamVR
+  does.
+- **When SteamVR starts RSPlayspace** no window opens. On the Steam Frame
+  itself there is none: the dashboard tab is the UI there.
+
 ## Settings shared between your Steam Frame and your PC
 
 When a Steam Frame streams your PC's SteamVR, both copies of RSPlayspace
@@ -259,7 +283,8 @@ Measured 2026-11-30, idle, SteamVR running (null headset driver), on a desktop w
 
 One small loop paced to the compositor's frames does the work. The
 dashboard tab is only drawn while it's open, and only when something on it
-changed.
+changed. The desktop window has a GPU device of its own that only exists
+while it's open.
 
 ## Building
 
