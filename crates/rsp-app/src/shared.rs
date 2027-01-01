@@ -104,7 +104,8 @@ impl Shared {
         self.window_open.store(on, Ordering::Relaxed);
     }
 
-    /// SteamVR started this copy, so it ends with SteamVR, window or not.
+    /// SteamVR started this copy or it has served SteamVR since, so it
+    /// ends with SteamVR, window or not (as RSFaceTracking does).
     pub fn with_steamvr(&self) -> bool {
         self.with_steamvr.load(Ordering::Relaxed)
     }
@@ -113,7 +114,8 @@ impl Shared {
         self.with_steamvr.store(on, Ordering::Relaxed);
     }
 
-    /// Keep going without SteamVR: for a window you opened yourself.
+    /// Keep going without SteamVR: for a window you opened yourself, until
+    /// SteamVR has run.
     pub fn stays_without_steamvr(&self) -> bool {
         self.window_open() && !self.with_steamvr()
     }

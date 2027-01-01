@@ -509,6 +509,9 @@ pub fn run(ses: &mut Session, shared: &Shared, ctl: &Control) -> Result<End> {
     let mut restart = false;
     let mut publish_at = Instant::now();
 
+    // From here on it ends with SteamVR, whoever started it (owner: it
+    // was still running after SteamVR had closed).
+    shared.set_with_steamvr(true);
     let end = loop {
         if ctl.should_quit() {
             break End::Leave;

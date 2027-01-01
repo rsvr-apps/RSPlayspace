@@ -33,8 +33,8 @@ Free · Windows · SteamVR · MIT OR Apache-2.0
 
 **On your desktop**
 
-- The same settings in a normal window, before, during or after VR
-- Opens with SteamVR and closes with it, if you like
+- The same settings in a normal window, before or during VR
+- Closes with SteamVR, and opens with it if you like
 
 **Lying down**
 
@@ -204,11 +204,11 @@ window on your desktop: the same pages as in the SteamVR dashboard.
   back.
 - **Closing the window** leaves RSPlayspace running as long as SteamVR
   does.
+- **When SteamVR closes,** so does RSPlayspace, however it was started.
 - **When SteamVR starts RSPlayspace** the window opens too, without taking
-  the keyboard from what you're doing, and closes again with SteamVR. To
-  keep it away, untick **Open it when SteamVR starts** on the About page.
-  On the Steam Frame itself there is none: the dashboard tab is the UI
-  there.
+  the keyboard from what you're doing. To keep it away, untick **Open it
+  when SteamVR starts** on the About page. On the Steam Frame itself there
+  is none: the dashboard tab is the UI there.
 
 ## Settings shared between your Steam Frame and your PC
 

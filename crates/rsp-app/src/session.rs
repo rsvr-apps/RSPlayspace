@@ -160,7 +160,7 @@ fn save(ses: &Session) {
 }
 
 /// The SteamVR thread: serve SteamVR while it runs, the window while it
-/// doesn't, and end the app when there's neither.
+/// hasn't yet, and end the app when SteamVR quits or there's neither.
 pub fn run(mut ses: Session, shared: &Shared, ctl: &Control) -> Result<()> {
     let r = serve(&mut ses, shared, ctl);
     ctl.wake(Wake::Quit);
@@ -239,13 +239,14 @@ mod tests {
     }
 
     #[test]
-    fn only_a_window_you_opened_outlives_steamvr() {
+    fn only_a_window_opened_by_hand_waits_for_steamvr() {
         let sh = Shared::default();
         assert!(!sh.stays_without_steamvr(), "no window");
         sh.set_window_open(true);
         assert!(sh.stays_without_steamvr(), "opened by hand");
+        // Started by SteamVR, or connected to it since.
         sh.set_with_steamvr(true);
-        assert!(!sh.stays_without_steamvr(), "opened with SteamVR");
+        assert!(!sh.stays_without_steamvr(), "ends with SteamVR");
     }
 
     #[test]

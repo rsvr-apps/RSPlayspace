@@ -144,7 +144,11 @@ fn run_app(after_update: bool, window: bool, by_steamvr: bool) -> Result<()> {
     let (sh, c) = (shared.clone(), ctl.clone());
     let steamvr = std::thread::Builder::new()
         .name("steamvr".into())
-        .spawn(move || session::run(ses, &sh, &c))
+        .spawn(move || {
+            let r = session::run(ses, &sh, &c);
+            end_for_sure(r.is_ok());
+            r
+        })
         .context("starting the SteamVR thread")?;
     let window = desktop::run(shared, ctl.clone(), window);
     ctl.leave();
@@ -153,6 +157,16 @@ fn run_app(after_update: bool, window: bool, by_steamvr: bool) -> Result<()> {
         .unwrap_or_else(|_| Err(anyhow::anyhow!("the SteamVR thread crashed")));
     tracing::info!("clean exit");
     r.and(window)
+}
+
+/// Everything is saved and the window was told to leave. If it doesn't
+/// (owner: still there minutes after SteamVR had closed), end anyway.
+fn end_for_sure(ok: bool) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        tracing::warn!("the window didn't leave in 5 s: ending anyway");
+        std::process::exit(i32::from(!ok));
+    });
 }
 
 /// At start: bring older update settings to the plug & play defaults
